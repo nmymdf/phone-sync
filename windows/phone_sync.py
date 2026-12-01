@@ -498,7 +498,7 @@ def smoke():
         "3_off": dict(phase="off", transfer=None, on=False),
     }
     base = {"message": None, "peers": sample_peers, "lastSync": t0, "fileCount": 1280, "trash": trash}
-    cur = {}
+    cur = dict(states["1_main"])
     e.state = lambda: dict(base, **cur)
     e.peers = {p["id"]: {"id": p["id"], "name": p["name"], "ip": "1.2.3.4", "seen": t0 if p["online"] else 0} for p in sample_peers}
     e.trash = trash
