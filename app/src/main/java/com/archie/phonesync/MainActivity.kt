@@ -1,7 +1,6 @@
 package com.archie.phonesync
 
 import android.Manifest
-import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -10,7 +9,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
-import android.os.PowerManager
 import android.provider.DocumentsContract
 import android.provider.Settings
 import androidx.activity.ComponentActivity
@@ -29,11 +27,12 @@ import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import java.io.File
 
-enum class Screen { SETUP, MAIN, PAIR, SETTINGS, TRASH }
+enum class Screen { SETUP, MAIN, PAIR, SETTINGS, TRASH, FILES }
 
 class MainActivity : ComponentActivity() {
 
     private val screen = mutableStateOf(Screen.MAIN)
+    private val pairOpen = mutableStateOf(0)
     private val tick = mutableStateOf(0)
     private var pendingFolder by mutableStateOf<File?>(null)
 
@@ -57,13 +56,15 @@ class MainActivity : ComponentActivity() {
         Engine.init(this)
         val sp = getSharedPreferences("ui", MODE_PRIVATE)
         screen.value = if (sp.getBoolean("setupDone", false) && Engine.storageOk(this)) Screen.MAIN else Screen.SETUP
-        if (screen.value == Screen.MAIN) SyncService.start(this)
+        // 打開 App，同步就是開的（要關自己按「關閉同步」）
+        if (savedInstanceState == null && screen.value == Screen.MAIN) Engine.start()
+        if (intent?.getBooleanExtra(EXTRA_FILES, false) == true && screen.value == Screen.MAIN) screen.value = Screen.FILES
 
         setContent {
             SyncTheme {
                 val s by Engine.ui.collectAsState()
                 @Suppress("UNUSED_VARIABLE") val t = tick.value
-                val qr = remember(s.deviceName, Engine.store.groupKey) { qrBitmap(Engine.pairCode()) }
+                val qr = remember(s.deviceName, s.peers.size, pairOpen.value) { qrBitmap(Engine.pairCode()) }
                 BackHandler(screen.value != Screen.MAIN && screen.value != Screen.SETUP) { screen.value = Screen.MAIN }
                 when (screen.value) {
                     Screen.SETUP -> SetupScreen(
@@ -71,12 +72,13 @@ class MainActivity : ComponentActivity() {
                         st = setupState(),
                         askStorage = ::askStorage,
                         askNotify = { if (Build.VERSION.SDK_INT >= 33) perm.launch(Manifest.permission.POST_NOTIFICATIONS) },
-                        askBattery = ::askBattery,
                         done = {
+                            val first = !sp.getBoolean("setupDone", false)
                             sp.edit().putBoolean("setupDone", true).apply()
-                            SyncService.start(this)
-                            Engine.refreshUi()
+                            Engine.store.syncDir.mkdirs()
+                            Engine.start()
                             screen.value = Screen.MAIN
+                            if (first) FolderOpener.pinShortcut(this)
                         },
                     )
                     Screen.MAIN -> MainScreen(
@@ -84,23 +86,34 @@ class MainActivity : ComponentActivity() {
                         Actions(
                             syncNow = Engine::syncNow,
                             togglePause = Engine::togglePause,
-                            openPair = { screen.value = Screen.PAIR },
+                            openPair = { pairOpen.value++; screen.value = Screen.PAIR },
                             openSettings = { screen.value = Screen.SETTINGS },
                             openTrash = { screen.value = Screen.TRASH },
+                            setOn = Engine::setOn,
                         ),
                     )
                     Screen.PAIR -> PairScreen(s, qr, onScan = ::startScan, onBack = { screen.value = Screen.MAIN })
                     Screen.SETTINGS -> SettingsScreen(
-                        s, batteryOk(),
+                        s,
                         SettingsActions(
                             rename = Engine::rename,
                             pickFolder = { pickFolder.launch(null) },
-                            setAuto = Engine::setAutoSync,
                             setPropagate = Engine::setPropagateDelete,
                             removePeers = Engine::removePeers,
-                            askBattery = ::askBattery,
+                            addShortcut = {
+                                if (!FolderOpener.pinShortcut(this)) Engine.showMessage("這支手機的桌面不支援加圖示")
+                            },
                             back = { screen.value = Screen.MAIN },
                         ),
+                    )
+                    Screen.FILES -> FilesScreen(
+                        s, remember(s.fileCount) { Engine.listFiles() },
+                        open = { f ->
+                            if (!FolderOpener.openFile(this, File(Engine.store.syncDir, f.path))) {
+                                Engine.showMessage("沒有可以打開這個檔案的 App")
+                            }
+                        },
+                        back = { screen.value = Screen.MAIN },
                     )
                     Screen.TRASH -> TrashScreen(
                         s, { Engine.trashDaysLeft(it) },
@@ -116,18 +129,21 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_FILES, false) && screen.value != Screen.SETUP) screen.value = Screen.FILES
+    }
+
     override fun onResume() {
         super.onResume()
         tick.value++
         Engine.refreshUi()
-        if (screen.value != Screen.SETUP && Engine.storageOk(this)) SyncService.start(this)
     }
 
     private fun setupState() = SetupState(
         storage = Engine.storageOk(this),
         notify = Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED,
         needNotify = Build.VERSION.SDK_INT >= 33,
-        battery = batteryOk(),
     )
 
     private fun askStorage() {
@@ -138,18 +154,6 @@ class MainActivity : ComponentActivity() {
                 startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
             }
         } else perm.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-    }
-
-    private fun batteryOk(): Boolean =
-        (getSystemService(Context.POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(packageName)
-
-    @android.annotation.SuppressLint("BatteryLife")
-    private fun askBattery() {
-        try {
-            startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
-        } catch (e: Exception) {
-            startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-        }
     }
 
     private fun startScan() {
@@ -163,6 +167,10 @@ class MainActivity : ComponentActivity() {
     }
 
     /** 資料夾選擇器給的位置轉成實際路徑（內部儲存或記憶卡） */
+    companion object {
+        const val EXTRA_FILES = "files"
+    }
+
     private fun treeToFile(uri: Uri): File? = try {
         val id = DocumentsContract.getTreeDocumentId(uri)
         val vol = id.substringBefore(':')

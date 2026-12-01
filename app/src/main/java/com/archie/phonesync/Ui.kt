@@ -193,6 +193,7 @@ class Actions(
     val openPair: () -> Unit = {},
     val openSettings: () -> Unit = {},
     val openTrash: () -> Unit = {},
+    val setOn: (Boolean) -> Unit = {},
 )
 
 @Composable
@@ -221,7 +222,12 @@ fun MainScreen(s: UiState, a: Actions) = Page("手機同步", s.version) {
                 Icon(painterResource(R.drawable.ic_phone), null, tint = C.cream, modifier = Modifier.size(26.dp))
                 Spacer(Modifier.width(8.dp))
                 BigText(p.name, modifier = Modifier.weight(1f), maxLines = 1)
-                Text(if (p.online) "已連線" else "離線", color = if (p.online) C.green else C.dim, fontSize = 19.sp)
+                val st = when {
+                    !s.syncOn -> "—"
+                    p.online -> "已連線"
+                    else -> "離線"
+                }
+                Text(st, color = if (s.syncOn && p.online) C.green else C.dim, fontSize = 19.sp)
             }
         }
     }
@@ -232,6 +238,7 @@ fun MainScreen(s: UiState, a: Actions) = Page("手機同步", s.version) {
     when (s.phase) {
         Phase.SYNCING -> GoldButton("暫停", filled = false, onClick = a.togglePause)
         Phase.PAUSED -> GoldButton("繼續同步", onClick = a.togglePause)
+        Phase.OFF -> GoldButton("開啟同步") { a.setOn(true) }
         else -> GoldButton("立即同步", onClick = a.syncNow)
     }
     Text(
@@ -241,6 +248,10 @@ fun MainScreen(s: UiState, a: Actions) = Page("手機同步", s.version) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         HalfButton(if (s.trash.isEmpty()) "回收區" else "回收區（${s.trash.size}）", onClick = a.openTrash)
         HalfButton("設定", onClick = a.openSettings)
+    }
+    if (s.syncOn) {
+        Spacer(Modifier.height(12.dp))
+        GoldButton("關閉同步", filled = false, color = C.red) { a.setOn(false) }
     }
 }
 
@@ -272,11 +283,20 @@ private fun StatusCard(s: UiState) {
             if (t.count > 1) BigText("第 ${t.index} 個，共 ${t.count} 個檔案", color = C.sub, size = 18.sp, center = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
             return@Card
         }
+        if (s.phase == Phase.OFF) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                Icon(painterResource(R.drawable.ic_pause), null, tint = C.amber, modifier = Modifier.size(28.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("同步已關閉", color = C.amber, fontSize = 24.sp)
+            }
+            BigText("不會收發檔案，也不耗電", color = C.sub, size = 18.sp, center = true, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
+            return@Card
+        }
         val (icon, color, title, sub) = when (s.phase) {
             Phase.NO_FOLDER -> Quad(false, C.red, "還沒允許存取檔案", "請到「設定」完成授權")
             Phase.PAUSED -> Quad(false, C.amber, "已暫停同步", "按「繼續同步」恢復")
             Phase.SCANNING -> Quad(false, C.amber, "正在整理檔案…", "第一次會比較久，請稍候")
-            Phase.NO_PEER -> Quad(false, C.amber, "等待其他手機連線", "兩支手機要連同一個 Wi-Fi 或熱點")
+            Phase.NO_PEER -> Quad(false, C.amber, "等待其他手機連線", "另一支手機也要打開「手機同步」，並連同一個 Wi-Fi 或熱點")
             else -> Quad(true, C.green, "全部同步完成", "最後同步 ${timeText(s.lastSync)}　共 ${fmtNum(s.fileCount)} 個檔案")
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
@@ -316,15 +336,14 @@ fun PairScreen(s: UiState, qr: Bitmap?, onScan: () -> Unit, onBack: () -> Unit) 
 class SettingsActions(
     val rename: (String) -> Unit = {},
     val pickFolder: () -> Unit = {},
-    val setAuto: (Boolean) -> Unit = {},
     val setPropagate: (Boolean) -> Unit = {},
     val removePeers: (Set<String>) -> Unit = {},
-    val askBattery: () -> Unit = {},
+    val addShortcut: () -> Unit = {},
     val back: () -> Unit = {},
 )
 
 @Composable
-fun SettingsScreen(s: UiState, batteryOk: Boolean, a: SettingsActions) = Page("設定", s.version) {
+fun SettingsScreen(s: UiState, a: SettingsActions) = Page("設定", s.version) {
     Card {
         Label("這支手機的名稱")
         NameField(s.deviceName, a.rename)
@@ -333,27 +352,13 @@ fun SettingsScreen(s: UiState, batteryOk: Boolean, a: SettingsActions) = Page("�
         Label("同步資料夾")
         BigText(s.folder, modifier = Modifier.padding(top = 6.dp, bottom = 12.dp))
         GoldButton("更換資料夾", filled = false, onClick = a.pickFolder)
-    }
-    Card {
-        SwitchRow("放入檔案就自動同步", "關掉的話，只有按「立即同步」時才會傳。對方按同步時，這支還是會自動收。", s.autoSync, a.setAuto)
+        Spacer(Modifier.height(10.dp))
+        GoldButton("在手機桌面加入「同步區」圖示", filled = false, size = 20.sp, onClick = a.addShortcut)
     }
     Card {
         SwitchRow("刪除也同步", "在這支手機刪掉檔案時，其他手機也一起刪。對方刪掉的會先放進回收區，30 天內可以救回。", s.propagateDelete, a.setPropagate)
     }
     PeerManager(s, a.removePeers)
-    Card {
-        Label("背景執行")
-        if (batteryOk) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
-                Icon(Icons.Default.CheckCircle, null, tint = C.green, modifier = Modifier.size(26.dp))
-                Spacer(Modifier.width(8.dp))
-                BigText("已允許，省電時不會被關掉", color = C.green, size = 20.sp)
-            }
-        } else {
-            BigText("還沒允許：手機省電時可能收不到對方傳來的檔案", color = C.amber, size = 19.sp, modifier = Modifier.padding(top = 6.dp, bottom = 12.dp))
-            GoldButton("允許在背景執行", onClick = a.askBattery)
-        }
-    }
     Spacer(Modifier.height(6.dp))
     GoldButton("返回", filled = false, onClick = a.back)
 }
@@ -498,7 +503,7 @@ fun TrashScreen(s: UiState, daysLeft: (TrashItem) -> Int, restore: (Set<String>)
 
 // ================= 第一次使用 =================
 
-class SetupState(val storage: Boolean, val notify: Boolean, val needNotify: Boolean, val battery: Boolean)
+class SetupState(val storage: Boolean, val notify: Boolean, val needNotify: Boolean)
 
 @Composable
 fun SetupScreen(
@@ -506,15 +511,13 @@ fun SetupScreen(
     st: SetupState,
     askStorage: () -> Unit,
     askNotify: () -> Unit,
-    askBattery: () -> Unit,
     done: () -> Unit,
 ) = Page("第一次使用", version) {
     var warn by remember { mutableStateOf(false) }
     BigText("請依序完成下面的設定，同步才能正常運作", size = 20.sp, center = true, modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp))
-    var n = 1
-    Step(n++, "允許存取檔案", "才能讀寫同步資料夾（一定要）", st.storage, askStorage)
-    if (st.needNotify) Step(n++, "允許通知", "通知列會顯示傳輸進度", st.notify, askNotify)
-    Step(n, "允許在背景執行", "不然手機省電時，對方傳來的檔案會收不到", st.battery, askBattery)
+    val n = 2
+    Step(1, "允許存取檔案", "才能讀寫同步資料夾（一定要）", st.storage, askStorage)
+    if (st.needNotify) Step(n, "允許通知", "傳檔時通知列會顯示進度", st.notify, askNotify)
     Spacer(Modifier.height(6.dp))
     GoldButton("開始使用") { if (st.storage) done() else warn = true }
     if (warn && !st.storage) BigText("第 1 項「允許存取檔案」一定要完成", color = C.red, size = 19.sp, center = true, modifier = Modifier.fillMaxWidth().padding(top = 10.dp))
@@ -539,4 +542,30 @@ private fun Step(n: Int, title: String, desc: String, ok: Boolean, ask: () -> Un
             }
         } else GoldButton("去設定", filled = false, onClick = ask)
     }
+}
+
+// ================= 同步區的檔案（沒有檔案管理 App 時用） =================
+
+@Composable
+fun FilesScreen(s: UiState, files: List<FileEntry>, open: (FileEntry) -> Unit, back: () -> Unit) = Page("同步區", s.version) {
+    BigText(s.folder, color = C.sub, size = 18.sp, center = true, modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp))
+    if (files.isEmpty()) {
+        Card { BigText("同步區是空的", center = true, modifier = Modifier.fillMaxWidth()) }
+    } else {
+        val shown = files.take(300)
+        Card {
+            shown.forEach { f ->
+                Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { open(f) }.padding(vertical = 8.dp),
+                ) {
+                    BigText(f.path.substringAfterLast('/'), size = 20.sp, maxLines = 2)
+                    val dir = f.path.substringBeforeLast('/', "")
+                    BigText((if (dir.isEmpty()) "" else "$dir・") + SyncFiles.fmtSize(f.size), color = C.sub, size = 16.sp, maxLines = 1)
+                }
+            }
+        }
+        if (files.size > shown.size) BigText("只列出最新的 ${shown.size} 個，共 ${fmtNum(files.size)} 個", color = C.sub, size = 17.sp, center = true, modifier = Modifier.fillMaxWidth())
+    }
+    Spacer(Modifier.height(6.dp))
+    GoldButton("返回", filled = false, onClick = back)
 }

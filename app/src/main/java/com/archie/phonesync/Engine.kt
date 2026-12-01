@@ -5,6 +5,10 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.MediaScannerConnection
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Environment
@@ -48,7 +52,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 object Engine {
     private const val TAG = "PhoneSync"
     private const val SCAN_MS = 15_000L
-    private const val PERIODIC_PULL_MS = 60_000L
     private const val TRASH_DAYS = 30L
     private const val DAY = 24 * 3600 * 1000L
 
@@ -105,29 +108,47 @@ object Engine {
         refreshUi()
     }
 
-    // ================= 啟動 / 停止（由背景服務呼叫） =================
+    // ================= 開啟 / 關閉同步 =================
+
+    /** 同步是否開著（打開 App 就開；按「關閉同步」或滑掉 App 就關） */
+    val isOn get() = running
+
+    /** 傳輸中暫停（只在這次開著的期間有效） */
+    @Volatile var paused = false
+        private set
+
+    private var netCb: ConnectivityManager.NetworkCallback? = null
+    @Volatile private var fgsOn = false
+    @Volatile private var idleTicks = 0
 
     fun start() {
         if (running) return
         running = true
+        paused = false
         try {
             multicastLock?.acquire()
         } catch (_: Exception) {
         }
+        watchWifi()
         jobs += scope.launch { serverLoop() }
         jobs += scope.launch { udpListenLoop() }
         jobs += scope.launch { beaconLoop() }
         jobs += scope.launch(worker) { workLoop() }
         jobs += scope.launch {
             while (isActive) {
-                refreshUi(); delay(2000)
+                refreshUi(); keepAliveWhileTransferring(); delay(2000)
             }
         }
         wake.trySend(Unit)
+        refreshUi()
     }
 
     fun stop() {
+        if (!running) return
         running = false
+        transfer = null
+        pullQueue.clear()
+        manual.set(false)
         jobs.forEach { it.cancel() }
         jobs.clear()
         try {
@@ -140,6 +161,71 @@ object Engine {
         }
         try {
             multicastLock?.release()
+        } catch (_: Exception) {
+        }
+        unwatchWifi()
+        holdLocks(false)
+        if (fgsOn) {
+            fgsOn = false; TransferService.stop(app)
+        }
+        refreshUi()
+    }
+
+    /** 正在傳檔時：就算關螢幕或切到別的 App，也先傳完（通知列暫時顯示進度）；傳完就收掉 */
+    private fun keepAliveWhileTransferring() {
+        if (transfer != null) {
+            idleTicks = 0
+            if (!fgsOn) fgsOn = TransferService.start(app)
+        } else if (fgsOn && ++idleTicks >= 2) {
+            fgsOn = false
+            TransferService.stop(app)
+        }
+    }
+
+    /**
+     * 連到「沒有網際網路」的 Wi-Fi（例如別人的熱點）時，Android 預設會把連線走行動網路，
+     * 這樣找不到區網裡的手機。所以只要有 Wi-Fi，就讓這個 App 的連線都走 Wi-Fi。
+     */
+    private fun watchWifi() {
+        val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val req = NetworkRequest.Builder()
+            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .build()
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            @Volatile var current: Network? = null
+            override fun onAvailable(network: Network) {
+                current = network
+                cm.bindProcessToNetwork(network)
+                onNetworkChanged()
+            }
+
+            override fun onLost(network: Network) {
+                if (current == network) {
+                    current = null
+                    cm.bindProcessToNetwork(null)
+                    onNetworkChanged()
+                }
+            }
+        }
+        try {
+            cm.registerNetworkCallback(req, cb)
+            netCb = cb
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun unwatchWifi() {
+        val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        netCb?.let {
+            try {
+                cm.unregisterNetworkCallback(it)
+            } catch (_: Exception) {
+            }
+        }
+        netCb = null
+        try {
+            cm.bindProcessToNetwork(null)
         } catch (_: Exception) {
         }
     }
@@ -157,7 +243,8 @@ object Engine {
     // ================= 畫面上的按鈕 =================
 
     fun syncNow() {
-        if (store.paused) store.paused = false
+        if (!running) start()
+        paused = false
         manual.set(true)
         wake.trySend(Unit)
         beaconNow.trySend(Unit)
@@ -165,12 +252,12 @@ object Engine {
     }
 
     fun togglePause() {
-        store.paused = !store.paused
-        if (!store.paused) syncNow() else refreshUi()
+        paused = !paused
+        if (!paused) syncNow() else refreshUi()
     }
 
-    fun setAutoSync(v: Boolean) {
-        store.autoSync = v; refreshUi()
+    fun setOn(on: Boolean) {
+        if (on) start() else stop()
     }
 
     fun setPropagateDelete(v: Boolean) {
@@ -200,24 +287,78 @@ object Engine {
         refreshUi()
     }
 
-    /** 自己的配對 QR Code 內容 */
+    /**
+     * 自己的配對 QR Code 內容：金鑰、編號、是否已有配對的手機、目前的 IP、名稱。
+     * 誰掃誰都可以：已經有配對手機的一方保留原本那一組，另一方加入。
+     */
     fun pairCode(): String =
-        "ARCHIESYNC1|${store.groupKey}|${store.deviceId}|${store.deviceName.replace('|', ' ')}"
+        listOf(
+            "ARCHIESYNC2", store.groupKey, store.deviceId, if (peers.isEmpty()) "0" else "1",
+            localIps().joinToString(","), store.deviceName.replace('|', ' '),
+        ).joinToString("|")
 
-    /** 掃到別支手機的 QR Code：加入同一組，之後就會自動找到對方 */
+    /** 掃到別支手機的 QR Code。回傳 null 表示不是本 App 的 QR Code */
     fun pairWith(code: String): String? {
         val p = code.trim().split('|')
-        if (p.size < 4 || p[0] != "ARCHIESYNC1" || p[1].length < 16) return null
-        val (key, id, name) = Triple(p[1], p[2], p.drop(3).joinToString("|"))
+        val ok1 = p.size >= 4 && p[0] == "ARCHIESYNC1"
+        val ok2 = p.size >= 6 && p[0] == "ARCHIESYNC2"
+        if ((!ok1 && !ok2) || p[1].length < 16) return null
+        val key = p[1]
+        val id = p[2]
+        val theyHave = ok2 && p[3] == "1"
+        val ips = if (ok2) p[4].split(',').filter { it.isNotBlank() } else emptyList()
+        val name = if (ok2) p.drop(5).joinToString("|") else p.drop(3).joinToString("|")
         if (id == store.deviceId) return null
-        if (key != store.groupKey) store.groupKey = key
+        if (!running) start()
         store.blocked = store.blocked - id
-        peers[id] = (peers[id] ?: Peer(id, name)).copy(name = name)
-        store.savePeers(peers)
-        showMessage("已配對：$name，正在尋找對方…")
-        beaconNow.trySend(Unit)
+        val weHave = peers.keys.any { it != id }
+        if (weHave && !theyHave && ips.isNotEmpty()) {
+            // 我這邊已經有一組：請對方加入我這組
+            showMessage("正在跟「$name」配對…")
+            scope.launch { inviteJoin(key, id, name, ips) }
+        } else {
+            if (key != store.groupKey) store.groupKey = key
+            peers[id] = (peers[id] ?: Peer(id, name)).copy(name = name)
+            store.savePeers(peers)
+            showMessage("已配對：$name，正在尋找對方…")
+            beaconNow.trySend(Unit)
+        }
         refreshUi()
         return name
+    }
+
+    private fun inviteJoin(theirKey: String, theirId: String, name: String, ips: List<String>) {
+        val ts = System.currentTimeMillis()
+        val me = store.deviceId
+        val req = JSONObject().put("op", "join").put("id", me).put("ts", ts).put("p", "").put("off", 0)
+            .put("name", store.deviceName).put("newkey", store.groupKey)
+            .put("mac", Net.sign(theirKey, "join", me, ts, "", 0))
+        for (ip in ips) {
+            try {
+                Net.open(ip, req, connectMs = 3000, readMs = 8000).use { c ->
+                    if (c.header.optBoolean("ok")) {
+                        peers[theirId] = Peer(theirId, c.header.optString("name", name), ip, System.currentTimeMillis())
+                        store.savePeers(peers)
+                        showMessage("已配對：$name")
+                        beaconNow.trySend(Unit)
+                        return
+                    }
+                }
+            } catch (e: Exception) {
+                Log.i(TAG, "join $ip: $e")
+            }
+        }
+        showMessage("配對失敗：找不到「$name」。請確認兩邊連同一個 Wi-Fi 或熱點，再掃一次。")
+    }
+
+    private fun localIps(): List<String> = try {
+        NetworkInterface.getNetworkInterfaces().toList()
+            .filter { it.isUp && !it.isLoopback }
+            .flatMap { it.inetAddresses.toList() }
+            .filterIsInstance<Inet4Address>()
+            .mapNotNull { it.hostAddress }
+    } catch (e: Exception) {
+        emptyList()
     }
 
     fun restore(ids: Set<String>) = scope.launch(worker) {
@@ -264,12 +405,11 @@ object Engine {
     // ================= 主要工作迴圈 =================
 
     private suspend fun workLoop() {
-        var lastPeriodic = 0L
         while (running) {
             withTimeoutOrNull(SCAN_MS) { wake.receive() }
             if (!running) break
             try {
-                if (store.paused) {
+                if (paused) {
                     manual.set(false); pullQueue.clear(); refreshUi(); continue
                 }
                 if (!storageOk(app)) {
@@ -283,19 +423,24 @@ object Engine {
                 val localChanged = scanLocal()
                 purgeTrash()
 
-                val now = System.currentTimeMillis()
-                val online = peers.values.filter { it.online && it.ip != null }
+                var online = peers.values.filter { it.online && it.ip != null }
+                if (isManual && online.isEmpty()) {
+                    // 剛打開 App 時可能還沒找到對方，多等幾秒
+                    for (k in 0 until 8) {
+                        beaconNow.trySend(Unit)
+                        delay(1000)
+                        online = peers.values.filter { it.online && it.ip != null }
+                        if (online.isNotEmpty() || !running) break
+                    }
+                }
                 val targets = LinkedHashSet<String>()
                 targets += pullQueue.toList().also { pullQueue.removeAll(it.toSet()) }
-                if (isManual || (store.autoSync && now - lastPeriodic > PERIODIC_PULL_MS)) {
-                    targets += online.map { it.id }
-                    lastPeriodic = now
-                }
+                if (isManual) targets += online.map { it.id }
 
                 val changedFrom = mutableSetOf<String>()
                 var allOk = true
                 for (id in targets) {
-                    if (store.paused || !running) break
+                    if (paused || !running) break
                     val p = peers[id] ?: continue
                     if (p.ip == null) continue
                     when (pullFrom(p)) {
@@ -305,14 +450,15 @@ object Engine {
                     }
                 }
 
+                // 按了才同步：按的那支通知大家來拉；收到新檔的再轉告其他手機
                 when {
                     isManual -> notifyPeers(exclude = emptySet())
-                    localChanged && store.autoSync -> notifyPeers(exclude = emptySet())
                     changedFrom.isNotEmpty() -> notifyPeers(exclude = changedFrom)
                 }
                 if (isManual && online.isEmpty()) {
-                    showMessage("找不到其他手機。請確認兩支手機連在同一個 Wi-Fi 或熱點，而且都有打開「手機同步」。")
+                    showMessage("找不到其他手機。請在另一支手機也打開「手機同步」，並連同一個 Wi-Fi 或熱點。")
                 }
+                if (localChanged) Log.i(TAG, "local changed")
                 if (targets.isNotEmpty() && allOk) store.lastSync = System.currentTimeMillis()
             } catch (e: Exception) {
                 Log.w(TAG, "work", e)
@@ -398,7 +544,7 @@ object Engine {
         var failed = false
         for (e in need) {
             i++
-            if (store.paused || !running) break
+            if (paused || !running) break
             when (download(peer.copy(name = name), ip, e, i, need.size)) {
                 true -> changed = true
                 false -> failed = true
@@ -458,7 +604,7 @@ object Engine {
                         var done = off
                         var lastUi = 0L
                         while (remaining > 0) {
-                            if (store.paused || !running) throw IOException("已暫停")
+                            if (paused || !running) throw IOException("已暫停")
                             val n = c.ins.read(buf, 0, minOf(buf.size.toLong(), remaining).toInt())
                             if (n < 0) throw IOException("連線中斷")
                             out.write(buf, 0, n)
@@ -573,9 +719,17 @@ object Engine {
                         out.write(body); out.flush()
                     }
                     "get" -> serveFile(out, path, off, peers[id]?.name ?: "手機", h.optInt("i", 1), h.optInt("n", 1))
+                    "join" -> {
+                        // 對方掃了我的 QR Code，而且對方已經有一組：我加入對方那一組
+                        val nk = h.optString("newkey")
+                        if (nk.length >= 16) store.groupKey = nk
+                        Net.writeHeader(out, JSONObject().put("ok", true).put("name", store.deviceName))
+                        showMessage("已配對：${h.optString("name", "手機")}")
+                        beaconNow.trySend(Unit)
+                    }
                     "notify" -> {
                         Net.writeHeader(out, JSONObject().put("ok", true))
-                        if (!store.paused) {
+                        if (!paused) {
                             pullQueue += id; wake.trySend(Unit)
                         }
                     }
@@ -592,7 +746,7 @@ object Engine {
         val e = index[path]
         val f = File(store.syncDir, path)
         val err = when {
-            store.paused -> "paused"
+            paused -> "paused"
             !SyncFiles.safe(path) || e == null -> "gone"
             !f.exists() || f.length() != e.size || f.lastModified() != e.mtime -> "changed"
             off < 0 || off > e.size -> "range"
@@ -622,7 +776,7 @@ object Engine {
                 var done = off
                 var lastUi = 0L
                 while (true) {
-                    if (store.paused || !running) throw IOException("已暫停")
+                    if (paused || !running) throw IOException("已暫停")
                     val n = ins.read(buf)
                     if (n < 0) break
                     out.write(buf, 0, n)
@@ -653,9 +807,7 @@ object Engine {
         if (old == null || old.name != name || old.ip != p.ip) store.savePeers(peers)
         if (!wasOnline) {
             refreshUi()
-            if (store.autoSync && !store.paused) {
-                pullQueue += id; wake.trySend(Unit)
-            }
+            // 不自動同步：只有按「立即同步」或對方通知時才傳
         }
         return wasOnline
     }
@@ -795,6 +947,9 @@ object Engine {
         File(root, SyncFiles.TMP_DIR).listFiles()?.forEach { if (now - it.lastModified() > 7 * DAY) it.delete() }
     }
 
+    /** 同步區的檔案，最新的在前面 */
+    fun listFiles(): List<FileEntry> = index.values.sortedByDescending { it.vtime }
+
     fun trashDaysLeft(t: TrashItem, now: Long = System.currentTimeMillis()): Int =
         (TRASH_DAYS - (now - t.deletedAt) / DAY).toInt().coerceAtLeast(0)
 
@@ -857,7 +1012,8 @@ object Engine {
         val ps = peers.values.sortedBy { it.name }
         val t = transfer
         val phase = when {
-            store.paused -> Phase.PAUSED
+            !running -> Phase.OFF
+            paused -> Phase.PAUSED
             !storageOk(app) -> Phase.NO_FOLDER
             t != null -> Phase.SYNCING
             scanning -> Phase.SCANNING
@@ -872,10 +1028,10 @@ object Engine {
             transfer = t,
             lastSync = store.lastSync,
             fileCount = index.size,
-            paused = store.paused,
+            paused = paused,
             message = msg,
             deviceName = store.deviceName,
-            autoSync = store.autoSync,
+            syncOn = running,
             propagateDelete = store.propagateDelete,
             trash = trash.sortedByDescending { it.deletedAt },
         )

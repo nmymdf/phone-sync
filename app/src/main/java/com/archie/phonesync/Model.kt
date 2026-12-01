@@ -93,7 +93,7 @@ data class Transfer(
     }
 }
 
-enum class Phase { IDLE, SCANNING, SYNCING, NO_PEER, PAUSED, NO_FOLDER }
+enum class Phase { IDLE, SCANNING, SYNCING, NO_PEER, PAUSED, NO_FOLDER, OFF }
 
 data class UiState(
     val version: String = "",
@@ -106,7 +106,7 @@ data class UiState(
     val paused: Boolean = false,
     val message: String? = null,
     val deviceName: String = "",
-    val autoSync: Boolean = true,
+    val syncOn: Boolean = true,
     val propagateDelete: Boolean = false,
     val trash: List<TrashItem> = emptyList(),
 )

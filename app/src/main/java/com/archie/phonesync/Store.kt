@@ -32,17 +32,9 @@ class Store(private val ctx: Context) {
         get() = File(sp.getString("dir", null) ?: defaultDir().absolutePath)
         set(v) = sp.edit().putString("dir", v.absolutePath).apply()
 
-    var autoSync: Boolean
-        get() = sp.getBoolean("auto", true)
-        set(v) = sp.edit().putBoolean("auto", v).apply()
-
     var propagateDelete: Boolean
         get() = sp.getBoolean("propDel", false)
         set(v) = sp.edit().putBoolean("propDel", v).apply()
-
-    var paused: Boolean
-        get() = sp.getBoolean("paused", false)
-        set(v) = sp.edit().putBoolean("paused", v).apply()
 
     var lastSync: Long
         get() = sp.getLong("lastSync", 0)
