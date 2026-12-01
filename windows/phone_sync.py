@@ -119,7 +119,11 @@ class App(ctk.CTk):
     def wrap(self):
         """依目前視窗寬度與縮放算出文字換行寬度"""
         try:
-            w = self.winfo_width() / self._get_widget_scaling()
+            px = self.winfo_width()
+            if px < 200:   # 視窗還沒顯示出來：用設定的寬度
+                g = self.e.settings.get("geom") or ""
+                px = int(g.split("x")[0]) * self._get_window_scaling() if "x" in g else self.W * self._get_window_scaling()
+            w = px / self._get_widget_scaling()
         except Exception:
             w = self.W
         return max(220, int(w) - 110)
