@@ -89,10 +89,13 @@ class App(ctk.CTk):
         super().__init__()
         self.e = engine
         ctk.set_appearance_mode("dark")
+        # 字放大一點，比較好讀
+        ctk.set_widget_scaling(1.3)
+        ctk.set_window_scaling(1.3)
         self.title("手機同步")
         self.configure(fg_color=NAVY)
-        self.geometry("%dx%d" % (self.W, 980))
-        self.minsize(520, 700)
+        self.geometry("%dx%d" % (self.W, 740))
+        self.minsize(520, 560)
         try:
             self.iconbitmap(resource("icon.ico"))
         except Exception:
@@ -503,7 +506,7 @@ def smoke():
     e.peers = {p["id"]: {"id": p["id"], "name": p["name"], "ip": "1.2.3.4", "seen": t0 if p["online"] else 0} for p in sample_peers}
     e.trash = trash
     app = App(e)
-    app.geometry("600x1000+0+0")
+    app.geometry("600x740+0+0")
     os.makedirs("shots", exist_ok=True)
 
     def grab(name):
