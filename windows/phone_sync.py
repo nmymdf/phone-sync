@@ -18,8 +18,10 @@ from PIL import Image
 from tkinter import filedialog
 
 import sync_core as core
+import firewall
+import threading
 
-VERSION = "0.2"
+VERSION = "0.3"
 ZOOM_MIN, ZOOM_MAX = 0.7, 1.6
 NAVY = "#14213D"
 CARD = "#1F2E52"
@@ -105,8 +107,11 @@ class App(ctk.CTk):
         self.page = None
         self.body = None
         self.sig = None
+        self.fw = "checking"
         self.show_main()
         self.after(500, self.tick)
+        if not SMOKE:
+            self.check_firewall()
         for k in ("<Control-plus>", "<Control-equal>", "<Control-KP_Add>"):
             self.bind_all(k, lambda ev: self.set_zoom(self.zoom + 0.1))
         for k in ("<Control-minus>", "<Control-KP_Subtract>"):
@@ -115,6 +120,40 @@ class App(ctk.CTk):
         self.bind_all("<Control-MouseWheel>", lambda ev: self.set_zoom(self.zoom + (0.1 if ev.delta > 0 else -0.1)) or "break")
         self.last_w = 0
         self.bind("<Configure>", self.on_resize)
+
+    # ---------------- 防火牆 ----------------
+    def check_firewall(self, then=None):
+        def go():
+            st = firewall.status()
+            self.after(0, lambda: self._fw_result(st, then))
+        threading.Thread(target=go, daemon=True).start()
+
+    def _fw_result(self, st, then):
+        self.fw = st
+        if then:
+            then(st)
+        if self.page == "settings":
+            self.show_settings()
+
+    def fw_fix(self):
+        if not firewall.fix():
+            self.e.show("沒有完成修復：要在 Windows 詢問時按「是」")
+            return
+        self.e.show("正在修復連線…")
+        self.poll_fw(want="ok", left=15)
+
+    def fw_remove(self):
+        if firewall.remove():
+            self.e.show("正在移除防火牆設定…")
+            self.poll_fw(want="missing", left=15)
+
+    def poll_fw(self, want, left):
+        def done(st):
+            if st == want:
+                self.e.show("連線已修復，請在手機上再試一次" if want == "ok" else "已移除防火牆設定")
+            elif left > 0:
+                self.after(2000, lambda: self.poll_fw(want, left - 1))
+        self.check_firewall(then=done)
 
     def wrap(self):
         """依目前視窗寬度與縮放算出文字換行寬度"""
@@ -231,13 +270,18 @@ class App(ctk.CTk):
     def main_sig(self, st):
         tr = st["transfer"]
         return (st["phase"], st["message"], tuple((p["name"], p["online"]) for p in st["peers"]),
-                st["lastSync"], st["fileCount"], len(st["trash"]), st["on"],
+                st["lastSync"], st["fileCount"], len(st["trash"]), st["on"], self.fw,
                 (tr.dir, tr.file, tr.peer_name, tr.index, tr.count) if tr else None)
 
     def render_main(self):
         st = self.e.state()
         self.sig = self.main_sig(st)
         p = self.new_page("手機同步")
+        if self.fw in ("block", "missing"):
+            c = self.card(p, border=RED)
+            self.label(c, "⚠ 手機連不進這台電腦", RED, 22, anchor="center")
+            self.label(c, "Windows 防火牆擋住了。按下面按鈕，Windows 詢問時按「是」", SUB, 17, anchor="center", pady=(6, 10))
+            self.button(c, "修復連線", self.fw_fix)
         self.message_box(p, st)
 
         c = self.card(p)
@@ -352,7 +396,9 @@ class App(ctk.CTk):
         box = ctk.CTkFrame(p, fg_color="white", corner_radius=16)
         box.pack(pady=8)
         ctk.CTkLabel(box, text="", image=ctk.CTkImage(img, size=(q, q))).pack(padx=16, pady=16)
-        self.label(p, "這台電腦：" + self.e.name, size=20, anchor="center", pady=(6, 16))
+        self.label(p, "這台電腦：" + self.e.name, size=20, anchor="center", pady=(6, 0))
+        ips = self.e.local_ips()
+        self.label(p, "網路位址：" + ("、".join(ips) if ips else "沒有連上網路"), SUB, 17, anchor="center", pady=(4, 16))
         self.button(p, "返回", self.show_main, filled=False)
 
     # ---------------- 設定 ----------------
@@ -399,6 +445,17 @@ class App(ctk.CTk):
             sw.select()
         sw.pack(side="right")
         self.label(c, "在這台電腦刪掉檔案時，其他手機也一起刪。對方刪掉的會先放進回收區，30 天內可以救回。", SUB, 17, pady=(6, 0))
+
+        c = self.card(p)
+        self.label(c, "防火牆（讓手機連得進來）", SUB, 18)
+        fw_text = {"ok": ("已設定好", GREEN), "block": ("被封鎖，手機連不進來", RED), "missing": ("還沒設定，手機連不進來", RED),
+                   "checking": ("檢查中…", SUB)}.get(self.fw, ("無法檢查", SUB))
+        self.label(c, fw_text[0], fw_text[1], 21, pady=(6, 12))
+        if self.fw == "ok":
+            self.button(c, "移除防火牆設定", lambda: self.confirm(
+                "移除防火牆設定", "移除後手機就連不進這台電腦了。確定嗎？", "移除", self.fw_remove), filled=False, color=RED, size=21)
+        else:
+            self.button(c, "修復連線", self.fw_fix, size=21)
 
         st = self.e.state()
         c = self.card(p)
@@ -583,7 +640,10 @@ def smoke():
         ImageGrab.grab(bbox=(x, y, x + app.winfo_width(), y + app.winfo_height())).save("shots/%s.png" % name)
     for n, s in states.items():
         cur.clear(); cur.update(s)
+        app.fw = "ok"
         app.show_main(); grab(n)
+    app.fw = "missing"; cur.clear(); cur.update(states["1_main"]); app.show_main(); grab("9_firewall")
+    app.fw = "ok"
     cur.clear(); cur.update(phase="idle", transfer=None, on=True)
     app.show_pair(); grab("4_pair")
     app.show_settings(); grab("5_settings")
