@@ -120,13 +120,14 @@ class App(ctk.CTk):
         """依目前視窗寬度與縮放算出文字換行寬度"""
         try:
             px = self.winfo_width()
-            if px < 200:   # 視窗還沒顯示出來：用設定的寬度
+            if not self.winfo_ismapped() or px < 300:   # 視窗還沒顯示出來：用設定的寬度
                 g = self.e.settings.get("geom") or ""
                 px = int(g.split("x")[0]) * self._get_window_scaling() if "x" in g else self.W * self._get_window_scaling()
             w = px / self._get_widget_scaling()
         except Exception:
             w = self.W
-        return max(220, int(w) - 110)
+        self._wrap_used = max(220, int(w) - 110)
+        return self._wrap_used
 
     def set_zoom(self, z):
         z = round(max(ZOOM_MIN, min(ZOOM_MAX, z)), 1)
@@ -145,13 +146,16 @@ class App(ctk.CTk):
     def on_resize(self, ev):
         if ev.widget is not self:
             return
-        if abs(ev.width - self.last_w) > 40:
-            first = self.last_w == 0
+        if abs(ev.width - self.last_w) > 20:
             self.last_w = ev.width
-            if not first:
-                if getattr(self, "_rz", None):
-                    self.after_cancel(self._rz)
-                self._rz = self.after(250, self.rerender)
+            if getattr(self, "_rz", None):
+                self.after_cancel(self._rz)
+            self._rz = self.after(250, self.rerender_if_wrap_changed)
+
+    def rerender_if_wrap_changed(self):
+        old = getattr(self, "_wrap_used", 0)
+        if abs(self.wrap() - old) > 20:
+            self.rerender()
 
     # ---------------- 共用元件 ----------------
     def new_page(self, title):
