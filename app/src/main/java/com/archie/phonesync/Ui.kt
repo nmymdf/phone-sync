@@ -514,7 +514,7 @@ fun SetupScreen(
     done: () -> Unit,
 ) = Page("第一次使用", version) {
     var warn by remember { mutableStateOf(false) }
-    BigText("請依序完成下面的設定，同步才能正常運作", size = 20.sp, center = true, modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp))
+    BigText("請先完成下面的設定", size = 20.sp, center = true, modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp))
     val n = 2
     Step(1, "允許存取檔案", "才能讀寫同步資料夾（一定要）", st.storage, askStorage)
     if (st.needNotify) Step(n, "允許通知", "傳檔時通知列會顯示進度", st.notify, askNotify)

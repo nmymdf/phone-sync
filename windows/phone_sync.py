@@ -1,0 +1,546 @@
+# -*- coding: utf-8 -*-
+"""
+手機同步 電腦版（Windows）
+作者：ArchieKUO
+
+打開視窗才同步，按 X 就完全關閉。同步區預設在 D:\\同步區（沒有 D 槽就放 C:\\同步區），桌面放一個捷徑。
+"""
+import os
+import socket
+import subprocess
+import sys
+import time
+from datetime import datetime
+
+import customtkinter as ctk
+import qrcode
+from PIL import Image
+from tkinter import filedialog
+
+import sync_core as core
+
+VERSION = "0.1"
+NAVY = "#14213D"
+CARD = "#1F2E52"
+DEEP = "#0E1730"
+GOLD = "#D4AF37"
+GOLD_HOVER = "#E2C25A"
+CREAM = "#F4F1E8"
+SUB = "#B9C0D0"
+DIM = "#9AA3B5"
+GREEN = "#7ED6A5"
+AMBER = "#F2C46B"
+RED = "#FF8A80"
+FONT = "Microsoft JhengHei UI"
+SMOKE = os.environ.get("PHONESYNC_SMOKE") == "1"
+
+
+def F(size, weight="normal", slant="roman"):
+    return ctk.CTkFont(family=FONT, size=size, weight=weight, slant=slant)
+
+
+def app_data_dir():
+    base = os.environ.get("APPDATA") or os.path.expanduser("~")
+    return os.path.join(base, "PhoneSync")
+
+
+def default_sync_dir():
+    if os.name == "nt":
+        return "D:\\同步區" if os.path.exists("D:\\") else "C:\\同步區"
+    return os.path.join(os.path.expanduser("~"), "同步區")
+
+
+def make_desktop_shortcut(target):
+    """在桌面放一個「同步區」捷徑（桌面被 OneDrive 接管也找得到正確位置）"""
+    if os.name != "nt":
+        return
+    ps = (
+        "$d=[Environment]::GetFolderPath('Desktop');"
+        "$s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $d '同步區.lnk'));"
+        "$s.TargetPath='%s';$s.Save()" % target.replace("'", "''")
+    )
+    try:
+        subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps],
+                       creationflags=0x08000000, timeout=20)
+    except Exception as e:
+        print("shortcut:", e)
+
+
+def open_in_explorer(path):
+    try:
+        os.makedirs(path, exist_ok=True)
+        if os.name == "nt":
+            os.startfile(path)
+    except Exception as e:
+        print("open:", e)
+
+
+def time_text(t):
+    if t <= 0:
+        return "還沒同步過"
+    d = datetime.fromtimestamp(t / 1000)
+    return d.strftime("%H:%M") if d.date() == datetime.now().date() else d.strftime("%m/%d %H:%M").lstrip("0")
+
+
+class App(ctk.CTk):
+    W = 600
+
+    def __init__(self, engine):
+        super().__init__()
+        self.e = engine
+        ctk.set_appearance_mode("dark")
+        self.title("手機同步")
+        self.configure(fg_color=NAVY)
+        self.geometry("%dx%d" % (self.W, 980))
+        self.minsize(520, 700)
+        try:
+            self.iconbitmap(resource("icon.ico"))
+        except Exception:
+            pass
+        self.protocol("WM_DELETE_WINDOW", self.on_close)
+        self.page = None
+        self.body = None
+        self.sig = None
+        self.show_main()
+        self.after(500, self.tick)
+
+    # ---------------- 共用元件 ----------------
+    def new_page(self, title):
+        if self.body is not None:
+            self.body.destroy()
+        self.body = ctk.CTkScrollableFrame(self, fg_color=NAVY, corner_radius=0)
+        self.body.pack(fill="both", expand=True)
+        inner = ctk.CTkFrame(self.body, fg_color=NAVY)
+        inner.pack(fill="x", padx=22, pady=(18, 18))
+        ctk.CTkLabel(inner, text=title, text_color=GOLD, font=F(32, "bold")).pack(fill="x")
+        ctk.CTkLabel(inner, text="作者：ArchieKUO　v" + VERSION, text_color=GOLD, font=F(17, slant="italic")).pack(fill="x", pady=(2, 16))
+        return inner
+
+    def card(self, parent, border=None):
+        c = ctk.CTkFrame(parent, fg_color=CARD, corner_radius=16, border_width=2 if border else 0, border_color=border or CARD)
+        c.pack(fill="x", pady=(0, 12))
+        inner = ctk.CTkFrame(c, fg_color=CARD)
+        inner.pack(fill="x", padx=18, pady=14)
+        return inner
+
+    def label(self, parent, text, color=CREAM, size=22, anchor="w", wrap=True, **pack):
+        l = ctk.CTkLabel(parent, text=text, text_color=color, font=F(size), anchor=anchor,
+                         justify="center" if anchor == "center" else "left",
+                         wraplength=(self.W - 110) if wrap else 0)
+        l.pack(fill="x", **pack)
+        return l
+
+    def button(self, parent, text, cmd, filled=True, color=GOLD, size=23, **pack):
+        b = ctk.CTkButton(
+            parent, text=text, command=cmd, height=62, corner_radius=16, font=F(size, "bold" if filled else "normal"),
+            fg_color=color if filled else "transparent", hover_color=GOLD_HOVER if filled else DEEP,
+            text_color=NAVY if filled else color, border_width=0 if filled else 2, border_color=color,
+        )
+        pack.setdefault("fill", "x")
+        b.pack(**pack)
+        return b
+
+    def confirm(self, title, text, ok, on_ok, ok_color=RED):
+        d = ctk.CTkToplevel(self)
+        d.title(title)
+        d.configure(fg_color=CARD)
+        d.transient(self)
+        d.resizable(False, False)
+        ctk.CTkLabel(d, text=title, text_color=GOLD, font=F(24, "bold")).pack(padx=24, pady=(20, 8))
+        ctk.CTkLabel(d, text=text, text_color=CREAM, font=F(20), wraplength=380, justify="center").pack(padx=24, pady=(0, 18))
+        row = ctk.CTkFrame(d, fg_color=CARD)
+        row.pack(fill="x", padx=24, pady=(0, 20))
+        row.columnconfigure((0, 1), weight=1, uniform="b")
+
+        def yes():
+            d.destroy(); on_ok()
+        ctk.CTkButton(row, text="取消", command=d.destroy, height=54, font=F(21), fg_color="transparent",
+                      border_width=2, border_color=CREAM, text_color=CREAM, hover_color=DEEP).grid(row=0, column=0, sticky="ew", padx=(0, 6))
+        ctk.CTkButton(row, text=ok, command=yes, height=54, font=F(21, "bold"), fg_color=ok_color, text_color=NAVY,
+                      hover_color=ok_color).grid(row=0, column=1, sticky="ew", padx=(6, 0))
+        d.update_idletasks()
+        x = self.winfo_rootx() + (self.winfo_width() - d.winfo_width()) // 2
+        y = self.winfo_rooty() + (self.winfo_height() - d.winfo_height()) // 3
+        d.geometry("+%d+%d" % (x, y))
+        d.grab_set()
+
+    def message_box(self, parent, st):
+        if st["message"]:
+            c = self.card(parent, border=GOLD)
+            self.label(c, st["message"], size=20, anchor="center")
+
+    # ---------------- 主畫面 ----------------
+    def show_main(self):
+        self.page = "main"
+        self.sig = None
+        self.render_main()
+
+    def main_sig(self, st):
+        tr = st["transfer"]
+        return (st["phase"], st["message"], tuple((p["name"], p["online"]) for p in st["peers"]),
+                st["lastSync"], st["fileCount"], len(st["trash"]), st["on"],
+                (tr.dir, tr.file, tr.peer_name, tr.index, tr.count) if tr else None)
+
+    def render_main(self):
+        st = self.e.state()
+        self.sig = self.main_sig(st)
+        p = self.new_page("手機同步")
+        self.message_box(p, st)
+
+        c = self.card(p)
+        self.label(c, "同步資料夾", SUB, 18)
+        row = ctk.CTkFrame(c, fg_color=CARD)
+        row.pack(fill="x", pady=(6, 0))
+        ctk.CTkLabel(row, text=self.e.sync_dir, font=F(22), text_color=CREAM, anchor="w").pack(side="left", fill="x", expand=True)
+        ctk.CTkButton(row, text="打開", command=lambda: open_in_explorer(self.e.sync_dir), width=90, height=44, font=F(19),
+                      fg_color="transparent", border_width=2, border_color=GOLD, text_color=GOLD, hover_color=DEEP,
+                      corner_radius=12).pack(side="right")
+
+        c = self.card(p)
+        self.label(c, "已配對的手機", SUB, 18)
+        if not st["peers"]:
+            self.label(c, "還沒有配對的手機", pady=(6, 0))
+            self.label(c, "請按下方「加入新手機」", SUB, 18)
+        for peer in st["peers"]:
+            r = ctk.CTkFrame(c, fg_color=CARD)
+            r.pack(fill="x", pady=(8, 0))
+            ctk.CTkLabel(r, text=peer["name"], font=F(22), text_color=CREAM, anchor="w").pack(side="left")
+            txt = "—" if not st["on"] else ("已連線" if peer["online"] else "離線")
+            ctk.CTkLabel(r, text=txt, font=F(19), text_color=GREEN if st["on"] and peer["online"] else DIM).pack(side="right")
+
+        self.status_card(p, st)
+
+        ph = st["phase"]
+        if ph == "syncing":
+            self.button(p, "暫停", self.e.toggle_pause, filled=False, pady=(6, 0))
+        elif ph == "paused":
+            self.button(p, "繼續同步", self.e.toggle_pause, pady=(6, 0))
+        elif ph == "off":
+            self.button(p, "開啟同步", self.e.start, pady=(6, 0))
+        else:
+            self.button(p, "立即同步", self.e.sync_now, pady=(6, 0))
+        link = ctk.CTkButton(p, text="＋ 加入新手機（用手機掃 QR Code）", command=self.show_pair, height=54, font=F(20),
+                             fg_color="transparent", hover_color=DEEP, text_color=GOLD)
+        link.pack(fill="x", pady=8)
+        row = ctk.CTkFrame(p, fg_color=NAVY)
+        row.pack(fill="x")
+        row.columnconfigure((0, 1), weight=1, uniform="b")
+        trash_txt = "回收區" if not st["trash"] else "回收區（%d）" % len(st["trash"])
+        ctk.CTkButton(row, text=trash_txt, command=self.show_trash, height=62, corner_radius=16, font=F(23), fg_color="transparent",
+                      border_width=2, border_color=GOLD, text_color=GOLD, hover_color=DEEP).grid(row=0, column=0, sticky="ew", padx=(0, 6))
+        ctk.CTkButton(row, text="設定", command=self.show_settings, height=62, corner_radius=16, font=F(23), fg_color="transparent",
+                      border_width=2, border_color=GOLD, text_color=GOLD, hover_color=DEEP).grid(row=0, column=1, sticky="ew", padx=(6, 0))
+        if st["on"]:
+            self.button(p, "關閉同步", self.e.stop, filled=False, color=RED, pady=(12, 0))
+
+    def status_card(self, p, st):
+        c = self.card(p)
+        ph, tr = st["phase"], st["transfer"]
+        self.prog = None
+        if ph == "syncing" and tr:
+            head = ("→ 正在傳給：" + tr.peer_name) if tr.dir == "send" else ("← 正在接收：來自 " + tr.peer_name)
+            self.label(c, head, GOLD, 20, anchor="center")
+            self.label(c, tr.file, CREAM, 22, anchor="center", pady=(8, 0))
+            bar = ctk.CTkProgressBar(c, height=18, corner_radius=9, fg_color=DEEP, progress_color=GOLD)
+            bar.pack(fill="x", pady=(12, 0))
+            row = ctk.CTkFrame(c, fg_color=CARD)
+            row.pack(fill="x", pady=(8, 0))
+            pct = ctk.CTkLabel(row, text="", font=F(21), text_color=CREAM)
+            pct.pack(side="left")
+            left = ctk.CTkLabel(row, text="", font=F(19), text_color=SUB)
+            left.pack(side="right")
+            if tr.count > 1:
+                self.label(c, "第 %d 個，共 %d 個檔案" % (tr.index, tr.count), SUB, 18, anchor="center", pady=(8, 0))
+            self.prog = (bar, pct, left)
+            self.update_progress(tr)
+            return
+        table = {
+            "off": ("⏸", AMBER, "同步已關閉", "不會收發檔案"),
+            "paused": ("⏸", AMBER, "已暫停同步", "按「繼續同步」恢復"),
+            "scanning": ("⏳", AMBER, "正在整理檔案…", "第一次會比較久，請稍候"),
+            "no_peer": ("⚠", AMBER, "等待其他手機連線", "手機也要打開「手機同步」，並連同一個網路"),
+        }
+        icon, color, title, sub = table.get(ph, ("✔", GREEN, "全部同步完成",
+                                                 "最後同步 %s　共 %s 個檔案" % (time_text(st["lastSync"]), format(st["fileCount"], ","))))
+        self.label(c, icon + " " + title, color, 24, anchor="center")
+        self.label(c, sub, SUB, 18, anchor="center", pady=(6, 0))
+
+    def update_progress(self, tr):
+        if not self.prog or not tr:
+            return
+        bar, pct, left = self.prog
+        bar.set(tr.percent / 100)
+        pct.configure(text="%d%%" % tr.percent)
+        s = tr.seconds_left()
+        left.configure(text=core.fmt_size(tr.total) if s < 0 else ("還要約 %d 秒" % s if s < 60 else "還要約 %d 分鐘" % ((s + 30) // 60)))
+
+    def tick(self):
+        try:
+            if self.page == "main":
+                st = self.e.state()
+                if self.main_sig(st) != self.sig:
+                    y = self.body._parent_canvas.yview()[0] if self.body else 0
+                    self.render_main()
+                    self.after(10, lambda: self.body._parent_canvas.yview_moveto(y))
+                else:
+                    self.update_progress(st["transfer"])
+        except Exception as ex:
+            print("tick:", ex)
+        self.after(400, self.tick)
+
+    # ---------------- 加入新手機 ----------------
+    def show_pair(self):
+        self.page = "pair"
+        p = self.new_page("加入新手機")
+        c = self.card(p)
+        self.label(c, "在手機打開「手機同步」→「加入新手機」→ 按「掃描對方的 QR Code」，掃下面這個圖", size=20, anchor="center")
+        img = qrcode.make(self.e.pair_code(), border=2).get_image().convert("RGB").resize((330, 330), Image.NEAREST)
+        box = ctk.CTkFrame(p, fg_color="white", corner_radius=16)
+        box.pack(pady=8)
+        ctk.CTkLabel(box, text="", image=ctk.CTkImage(img, size=(330, 330))).pack(padx=16, pady=16)
+        self.label(p, "這台電腦：" + self.e.name, size=20, anchor="center", pady=(6, 16))
+        self.button(p, "返回", self.show_main, filled=False)
+
+    # ---------------- 設定 ----------------
+    def show_settings(self):
+        self.page = "settings"
+        p = self.new_page("設定")
+
+        c = self.card(p)
+        self.label(c, "這台電腦的名稱", SUB, 18)
+        holder = ctk.CTkFrame(c, fg_color=CARD)
+        holder.pack(fill="x", pady=(6, 0))
+        self.name_view(holder)
+
+        c = self.card(p)
+        self.label(c, "同步資料夾", SUB, 18)
+        self.label(c, self.e.sync_dir, pady=(6, 12))
+        row = ctk.CTkFrame(c, fg_color=CARD)
+        row.pack(fill="x")
+        row.columnconfigure((0, 1), weight=1, uniform="b")
+        ctk.CTkButton(row, text="更換資料夾", command=self.pick_folder, height=58, corner_radius=14, font=F(21), fg_color="transparent",
+                      border_width=2, border_color=GOLD, text_color=GOLD, hover_color=DEEP).grid(row=0, column=0, sticky="ew", padx=(0, 6))
+        ctk.CTkButton(row, text="桌面加捷徑", command=lambda: (make_desktop_shortcut(self.e.sync_dir), self.e.show("桌面已放好「同步區」捷徑")),
+                      height=58, corner_radius=14, font=F(21), fg_color="transparent", border_width=2, border_color=GOLD,
+                      text_color=GOLD, hover_color=DEEP).grid(row=0, column=1, sticky="ew", padx=(6, 0))
+
+        c = self.card(p)
+        row = ctk.CTkFrame(c, fg_color=CARD)
+        row.pack(fill="x")
+        ctk.CTkLabel(row, text="刪除也同步", font=F(22), text_color=CREAM).pack(side="left")
+        sw = ctk.CTkSwitch(row, text="", width=60, switch_width=56, switch_height=28, progress_color=GOLD, button_color=CREAM,
+                           fg_color=DEEP, command=lambda: self.e.set_prop_delete(sw.get() == 1))
+        if self.e.settings["propDel"]:
+            sw.select()
+        sw.pack(side="right")
+        self.label(c, "在這台電腦刪掉檔案時，其他手機也一起刪。對方刪掉的會先放進回收區，30 天內可以救回。", SUB, 17, pady=(6, 0))
+
+        st = self.e.state()
+        c = self.card(p)
+        self.label(c, "已配對的手機", SUB, 18)
+        if not st["peers"]:
+            self.label(c, "還沒有配對的手機", pady=(6, 0))
+        checks = {}
+        for peer in st["peers"]:
+            r = ctk.CTkFrame(c, fg_color=CARD)
+            r.pack(fill="x", pady=(8, 0))
+            cb = ctk.CTkCheckBox(r, text=peer["name"], font=F(22), text_color=CREAM, checkbox_width=28, checkbox_height=28,
+                                 fg_color=GOLD, hover_color=GOLD_HOVER, border_color=SUB, checkmark_color=NAVY)
+            cb.pack(side="left")
+            ctk.CTkLabel(r, text="已連線" if peer["online"] else "離線", font=F(18), text_color=GREEN if peer["online"] else DIM).pack(side="right")
+            checks[peer["id"]] = (cb, peer["name"])
+        if st["peers"]:
+            hint = ctk.CTkLabel(c, text="", font=F(18), text_color=AMBER)
+
+            def remove():
+                ids = [i for i, (cb, _) in checks.items() if cb.get() == 1]
+                if not ids:
+                    hint.configure(text="請先勾選要移除的手機"); hint.pack(fill="x", pady=(8, 0)); return
+                names = "、".join(n for i, (cb, n) in checks.items() if i in ids)
+                self.confirm("移除手機", "確定要移除「%s」嗎？移除後就不會再跟它同步，檔案不會被刪掉。" % names, "移除",
+                             lambda: (self.e.remove_peers(ids), self.show_settings()))
+            self.button(c, "移除勾選的手機", remove, filled=False, color=RED, pady=(12, 0))
+
+        self.button(p, "返回", self.show_main, filled=False, pady=(6, 0))
+
+    def name_view(self, holder):
+        for w in holder.winfo_children():
+            w.destroy()
+        row = ctk.CTkFrame(holder, fg_color=CARD)
+        row.pack(fill="x")
+        ctk.CTkLabel(row, text=self.e.name, font=F(22), text_color=CREAM, anchor="w").pack(side="left")
+        ctk.CTkButton(row, text="修改", command=lambda: self.name_edit(holder), width=80, height=42, font=F(19),
+                      fg_color="transparent", text_color=GOLD, hover_color=DEEP).pack(side="right")
+
+    def name_edit(self, holder):
+        """點「修改」才變成輸入框；Enter 確定"""
+        for w in holder.winfo_children():
+            w.destroy()
+        ent = ctk.CTkEntry(holder, font=F(22), height=50, fg_color=DEEP, border_color=GOLD, border_width=2, text_color=CREAM)
+        ent.insert(0, self.e.name)
+        ent.pack(fill="x")
+        ent.focus_set()
+        ent.select_range(0, "end")
+
+        def save(_=None):
+            self.e.rename(ent.get())
+            self.name_view(holder)
+        ent.bind("<Return>", save)
+        ent.bind("<Escape>", lambda _: self.name_view(holder))
+        ent.bind("<FocusOut>", save)
+
+    def pick_folder(self):
+        d = filedialog.askdirectory(title="選擇同步資料夾", initialdir=self.e.sync_dir)
+        if not d:
+            return
+        d = os.path.normpath(d)
+        self.confirm("更換同步資料夾", "改用「%s」？\n原本資料夾裡的檔案會留著，但不再同步。" % d, "確定",
+                     lambda: (self.e.change_folder(d), self.after(300, self.show_settings)), ok_color=GOLD)
+
+    # ---------------- 回收區 ----------------
+    def show_trash(self):
+        self.page = "trash"
+        p = self.new_page("回收區")
+        st = self.e.state()
+        self.label(p, "其他手機刪掉、或被新版本取代的檔案，會在這裡保留 30 天。", SUB, 18, anchor="center", pady=(0, 12))
+        items = st["trash"]
+        if not items:
+            c = self.card(p)
+            self.label(c, "回收區是空的", anchor="center")
+        else:
+            checks = {}
+            bar = ctk.CTkFrame(p, fg_color=NAVY)
+            bar.pack(fill="x")
+            bar.columnconfigure((0, 1, 2), weight=1, uniform="b")
+            hint = ctk.CTkLabel(p, text="", font=F(18), text_color=AMBER)
+
+            def sel():
+                return [i for i, cb in checks.items() if cb.get() == 1]
+
+            def all_toggle():
+                on = len(sel()) != len(checks)
+                for cb in checks.values():
+                    cb.select() if on else cb.deselect()
+
+            def need():
+                if sel():
+                    return True
+                hint.configure(text="請先勾選檔案"); hint.pack(fill="x", pady=(8, 0), after=bar)
+                return False
+
+            def restore():
+                if need():
+                    self.e.restore(set(sel())); self.after(600, self.show_trash)
+
+            def delete():
+                if need():
+                    ids = set(sel())
+                    self.confirm("永久刪除", "確定要永久刪除勾選的 %d 個檔案嗎？刪除後就救不回來了。" % len(ids), "永久刪除",
+                                 lambda: (self.e.delete_forever(ids), self.show_trash()))
+            for col, (t, cmd, color) in enumerate([("全選", all_toggle, GOLD), ("還原", restore, GOLD), ("永久刪除", delete, RED)]):
+                ctk.CTkButton(bar, text=t, command=cmd, height=58, corner_radius=14, font=F(21), fg_color="transparent",
+                              border_width=2, border_color=color, text_color=color, hover_color=DEEP).grid(
+                    row=0, column=col, sticky="ew", padx=(0 if col == 0 else 5, 0 if col == 2 else 5))
+            c = self.card(p)
+            c.master.pack_configure(pady=(12, 12))
+            for it in items:
+                r = ctk.CTkFrame(c, fg_color=CARD)
+                r.pack(fill="x", pady=6)
+                cb = ctk.CTkCheckBox(r, text="", width=30, checkbox_width=28, checkbox_height=28, fg_color=GOLD,
+                                     hover_color=GOLD_HOVER, border_color=SUB, checkmark_color=NAVY)
+                cb.pack(side="left", anchor="n", pady=4)
+                col = ctk.CTkFrame(r, fg_color=CARD)
+                col.pack(side="left", fill="x", expand=True, padx=(6, 0))
+                ctk.CTkLabel(col, text=it["p"].split("/")[-1], font=F(20), text_color=CREAM, anchor="w").pack(fill="x")
+                ctk.CTkLabel(col, text="還剩 %d 天・%s" % (self.e.days_left(it), it["r"]), font=F(16), text_color=SUB, anchor="w").pack(fill="x")
+                checks[it["id"]] = cb
+        self.button(p, "返回", self.show_main, filled=False, pady=(6, 0))
+
+    # ---------------- 關閉 ----------------
+    def on_close(self):
+        """按 X：同步完全關閉、程式結束"""
+        self.e.stop()
+        self.destroy()
+
+
+def resource(name):
+    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base, name)
+
+
+def single_instance():
+    """同一時間只能開一個（第二個會直接結束）"""
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        s.bind(("127.0.0.1", 45457))
+        s.listen(1)
+        return s
+    except OSError:
+        return None
+
+
+# ---------------- 自動測試：產生畫面預覽圖 ----------------
+def smoke():
+    import tempfile
+    from PIL import ImageGrab
+    tmp = tempfile.mkdtemp()
+    e = core.Engine(os.path.join(tmp, "data"), "D:\\同步區")
+    e.settings["name"] = "書房電腦"
+    t0 = core.now_ms()
+    sample_peers = [{"id": "a", "name": "太太的手機", "online": True}, {"id": "b", "name": "Galaxy S23 Ultra", "online": False}]
+    trash = [{"id": "1", "p": "相簿/首爾旅遊第一天.jpg", "d": t0 - 2 * core.DAY, "r": "被「太太的手機」刪除", "s": 1},
+             {"id": "2", "p": "文件/行程表.xlsx", "d": t0 - 10 * core.DAY, "r": "被「太太的手機」的新版本取代", "s": 1}]
+    tr = core.Transfer("recv", "太太的手機", "首爾旅遊.mp4", 650, 1000, 3, 8)
+    tr.started = t0 - 10000
+    states = {
+        "1_main": dict(phase="idle", transfer=None, on=True),
+        "2_sending": dict(phase="syncing", transfer=tr, on=True),
+        "3_off": dict(phase="off", transfer=None, on=False),
+    }
+    base = {"message": None, "peers": sample_peers, "lastSync": t0, "fileCount": 1280, "trash": trash}
+    cur = {}
+    e.state = lambda: dict(base, **cur)
+    e.peers = {p["id"]: {"id": p["id"], "name": p["name"], "ip": "1.2.3.4", "seen": t0 if p["online"] else 0} for p in sample_peers}
+    e.trash = trash
+    app = App(e)
+    app.geometry("600x1000+0+0")
+    os.makedirs("shots", exist_ok=True)
+
+    def grab(name):
+        app.update(); time.sleep(0.6); app.update()
+        x, y = app.winfo_rootx(), app.winfo_rooty()
+        ImageGrab.grab(bbox=(x, y, x + app.winfo_width(), y + app.winfo_height())).save("shots/%s.png" % name)
+    for n, s in states.items():
+        cur.clear(); cur.update(s)
+        app.show_main(); grab(n)
+    cur.clear(); cur.update(phase="idle", transfer=None, on=True)
+    app.show_pair(); grab("4_pair")
+    app.show_settings(); grab("5_settings")
+    app.show_trash(); grab("6_trash")
+    app.destroy()
+    print("smoke ok")
+
+
+def main():
+    if SMOKE:
+        smoke(); return
+    lock = single_instance()
+    if lock is None:
+        return
+    first = not os.path.exists(os.path.join(app_data_dir(), "settings.json"))
+    e = core.Engine(app_data_dir(), default_sync_dir())
+    try:
+        os.makedirs(e.sync_dir, exist_ok=True)
+    except Exception:
+        pass
+    if first or not e.settings.get("shortcutDone"):
+        make_desktop_shortcut(e.sync_dir)
+        e.settings["shortcutDone"] = True
+        e._save_settings()
+    e.start()      # 打開就開始同步
+    App(e).mainloop()
+    e.stop()
+
+
+if __name__ == "__main__":
+    main()

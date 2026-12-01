@@ -4,3 +4,8 @@ local.properties
 .idea/
 *.iml
 .DS_Store
+__pycache__/
+windows/shots/
+windows/build/
+windows/dist/
+*.spec

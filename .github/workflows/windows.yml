@@ -1,0 +1,58 @@
+name: Build Windows exe
+
+on:
+  push:
+    branches: [main]
+    paths: ["windows/**", ".github/workflows/windows.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: windows
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install customtkinter qrcode pillow pyinstaller
+
+      - name: Set screen size
+        continue-on-error: true
+        shell: pwsh
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+
+      - name: 畫面預覽（自動截圖）
+        continue-on-error: true
+        env:
+          PHONESYNC_SMOKE: "1"
+          PYTHONIOENCODING: utf-8
+        run: python phone_sync.py
+
+      - name: 打包成 exe
+        shell: bash
+        run: |
+          VER=$(grep -oP '^VERSION = "\K[^"]+' phone_sync.py)
+          pyinstaller --onefile --windowed --collect-data customtkinter --icon icon.ico --add-data "icon.ico;." --name "PhoneSync_v${VER}" phone_sync.py
+          ls dist
+
+      - name: 放到 exe 分支
+        shell: bash
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p /tmp/out && cp dist/*.exe /tmp/out/ && cp -r shots /tmp/out/ 2>/dev/null || true
+          cd /tmp/out
+          git init -q
+          git checkout -q -b exe
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add . && git commit -qm "exe ${GITHUB_SHA}"
+          git push -q -f "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" exe
