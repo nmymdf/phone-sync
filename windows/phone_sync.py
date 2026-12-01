@@ -467,7 +467,7 @@ class App(ctk.CTk):
         self.page = "trash"
         p = self.new_page("回收區")
         st = self.e.state()
-        self.label(p, "其他手機刪掉、或被新版本取代的檔案，會在這裡保留 30 天。", SUB, 18, anchor="center", pady=(0, 12))
+        self.label(p, "別支手機刪掉或被新版本取代的檔案，保留 30 天。", SUB, 18, anchor="center", pady=(0, 12))
         items = st["trash"]
         if not items:
             c = self.card(p)
