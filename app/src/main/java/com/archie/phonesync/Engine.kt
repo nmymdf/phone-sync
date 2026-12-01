@@ -581,6 +581,7 @@ object Engine {
                     }
                     else -> Net.writeHeader(out, JSONObject().put("ok", true).put("name", store.deviceName))
                 }
+                Unit
             } catch (e: Exception) {
                 Log.i(TAG, "serve: $e")
             }
