@@ -19,7 +19,8 @@ from tkinter import filedialog
 
 import sync_core as core
 
-VERSION = "0.1"
+VERSION = "0.2"
+ZOOM_MIN, ZOOM_MAX = 0.7, 1.6
 NAVY = "#14213D"
 CARD = "#1F2E52"
 DEEP = "#0E1730"
@@ -89,12 +90,12 @@ class App(ctk.CTk):
         super().__init__()
         self.e = engine
         ctk.set_appearance_mode("dark")
-        # 字放大一點，比較好讀
-        ctk.set_widget_scaling(1.3)
-        ctk.set_window_scaling(1.3)
+        # 整體縮放（字、按鈕、QR Code 一起）：Ctrl＋滾輪、Ctrl＋加號／減號、設定頁的按鈕
+        self.zoom = float(self.e.settings.get("zoom", 1.0))
+        ctk.set_widget_scaling(self.zoom)
         self.title("手機同步")
         self.configure(fg_color=NAVY)
-        self.geometry("%dx%d" % (self.W, 740))
+        self.geometry(self.e.settings.get("geom") or "%dx%d" % (self.W, 740))
         self.minsize(520, 560)
         try:
             self.iconbitmap(resource("icon.ico"))
@@ -106,6 +107,47 @@ class App(ctk.CTk):
         self.sig = None
         self.show_main()
         self.after(500, self.tick)
+        for k in ("<Control-plus>", "<Control-equal>", "<Control-KP_Add>"):
+            self.bind_all(k, lambda ev: self.set_zoom(self.zoom + 0.1))
+        for k in ("<Control-minus>", "<Control-KP_Subtract>"):
+            self.bind_all(k, lambda ev: self.set_zoom(self.zoom - 0.1))
+        self.bind_all("<Control-0>", lambda ev: self.set_zoom(1.0))
+        self.bind_all("<Control-MouseWheel>", lambda ev: self.set_zoom(self.zoom + (0.1 if ev.delta > 0 else -0.1)) or "break")
+        self.last_w = 0
+        self.bind("<Configure>", self.on_resize)
+
+    def wrap(self):
+        """依目前視窗寬度與縮放算出文字換行寬度"""
+        try:
+            w = self.winfo_width() / self._get_widget_scaling()
+        except Exception:
+            w = self.W
+        return max(220, int(w) - 110)
+
+    def set_zoom(self, z):
+        z = round(max(ZOOM_MIN, min(ZOOM_MAX, z)), 1)
+        if z == self.zoom:
+            return
+        self.zoom = z
+        self.e.settings["zoom"] = z
+        self.e._save_settings()
+        ctk.set_widget_scaling(z)
+        self.after(50, self.rerender)
+
+    def rerender(self):
+        {"main": self.show_main, "pair": self.show_pair, "settings": self.show_settings,
+         "trash": self.show_trash}.get(self.page, self.show_main)()
+
+    def on_resize(self, ev):
+        if ev.widget is not self:
+            return
+        if abs(ev.width - self.last_w) > 40:
+            first = self.last_w == 0
+            self.last_w = ev.width
+            if not first:
+                if getattr(self, "_rz", None):
+                    self.after_cancel(self._rz)
+                self._rz = self.after(250, self.rerender)
 
     # ---------------- 共用元件 ----------------
     def new_page(self, title):
@@ -129,7 +171,7 @@ class App(ctk.CTk):
     def label(self, parent, text, color=CREAM, size=22, anchor="w", wrap=True, **pack):
         l = ctk.CTkLabel(parent, text=text, text_color=color, font=F(size), anchor=anchor,
                          justify="center" if anchor == "center" else "left",
-                         wraplength=(self.W - 110) if wrap else 0)
+                         wraplength=self.wrap() if wrap else 0)
         l.pack(fill="x", **pack)
         return l
 
@@ -297,10 +339,11 @@ class App(ctk.CTk):
         p = self.new_page("加入新手機")
         c = self.card(p)
         self.label(c, "在手機打開「手機同步」→「加入新手機」→ 按「掃描對方的 QR Code」，掃下面這個圖", size=20, anchor="center")
-        img = qrcode.make(self.e.pair_code(), border=2).get_image().convert("RGB").resize((330, 330), Image.NEAREST)
+        q = max(200, min(330, self.wrap() - 60))
+        img = qrcode.make(self.e.pair_code(), border=2).get_image().convert("RGB").resize((q * 2, q * 2), Image.NEAREST)
         box = ctk.CTkFrame(p, fg_color="white", corner_radius=16)
         box.pack(pady=8)
-        ctk.CTkLabel(box, text="", image=ctk.CTkImage(img, size=(330, 330))).pack(padx=16, pady=16)
+        ctk.CTkLabel(box, text="", image=ctk.CTkImage(img, size=(q, q))).pack(padx=16, pady=16)
         self.label(p, "這台電腦：" + self.e.name, size=20, anchor="center", pady=(6, 16))
         self.button(p, "返回", self.show_main, filled=False)
 
@@ -308,6 +351,17 @@ class App(ctk.CTk):
     def show_settings(self):
         self.page = "settings"
         p = self.new_page("設定")
+
+        c = self.card(p)
+        self.label(c, "畫面大小", SUB, 18)
+        row = ctk.CTkFrame(c, fg_color=CARD)
+        row.pack(fill="x", pady=(8, 0))
+        kw = dict(height=50, corner_radius=12, fg_color="transparent", border_width=2, border_color=GOLD, text_color=GOLD, hover_color=DEEP)
+        ctk.CTkButton(row, text="－", width=60, font=F(26), command=lambda: self.set_zoom(self.zoom - 0.1), **kw).pack(side="left")
+        ctk.CTkButton(row, text="預設", width=86, font=F(20), command=lambda: self.set_zoom(1.0), **kw).pack(side="right")
+        ctk.CTkButton(row, text="＋", width=60, font=F(26), command=lambda: self.set_zoom(self.zoom + 0.1), **kw).pack(side="right", padx=(0, 10))
+        ctk.CTkLabel(row, text="%d%%" % round(self.zoom * 100), font=F(24), text_color=CREAM).pack(side="left", fill="x", expand=True)
+        self.label(c, "也可以按 Ctrl＋滾輪、Ctrl＋加號／減號", SUB, 16, pady=(8, 0))
 
         c = self.card(p)
         self.label(c, "這台電腦的名稱", SUB, 18)
@@ -461,7 +515,13 @@ class App(ctk.CTk):
 
     # ---------------- 關閉 ----------------
     def on_close(self):
-        """按 X：同步完全關閉、程式結束"""
+        """按 X：同步完全關閉、程式結束（記住視窗大小位置）"""
+        try:
+            if self.state() == "normal":
+                self.e.settings["geom"] = self.geometry()
+                self.e._save_settings()
+        except Exception:
+            pass
         self.e.stop()
         self.destroy()
 
@@ -519,6 +579,9 @@ def smoke():
     cur.clear(); cur.update(phase="idle", transfer=None, on=True)
     app.show_pair(); grab("4_pair")
     app.show_settings(); grab("5_settings")
+    app.set_zoom(1.3); app.update(); time.sleep(0.3); app.show_main(); grab("7_zoom130")
+    app.set_zoom(0.8); app.update(); time.sleep(0.3); app.show_main(); grab("8_zoom80")
+    app.set_zoom(1.0)
     app.show_trash(); grab("6_trash")
     app.destroy()
     print("smoke ok")
