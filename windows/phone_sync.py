@@ -98,7 +98,7 @@ class App(ctk.CTk):
         self.title("手機同步")
         self.configure(fg_color=NAVY)
         self.geometry(self.e.settings.get("geom") or "%dx%d" % (self.W, 740))
-        self.minsize(520, 560)
+        self.minsize(320, 380)
         try:
             self.iconbitmap(resource("icon.ico"))
         except Exception:
@@ -172,10 +172,19 @@ class App(ctk.CTk):
         z = round(max(ZOOM_MIN, min(ZOOM_MAX, z)), 1)
         if z == self.zoom:
             return
+        old = self.zoom
         self.zoom = z
         self.e.settings["zoom"] = z
         self.e._save_settings()
         ctk.set_widget_scaling(z)
+        # 視窗大小跟著一起縮放（不只字變小，整個視窗也變窄變矮）
+        try:
+            if self.state() == "normal":
+                w = self._reverse_window_scaling(self.winfo_width())
+                h = self._reverse_window_scaling(self.winfo_height())
+                self.geometry("%dx%d" % (max(320, round(w * z / old)), max(380, round(h * z / old))))
+        except Exception as ex:
+            print("resize:", ex)
         self.after(50, self.rerender)
 
     def rerender(self):
