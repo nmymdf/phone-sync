@@ -382,7 +382,7 @@ object Engine {
             if (l.hash != t.hash && l.vtime > t.deletedAt) continue
             val f = File(root, t.path)
             if (f.exists() && !(f.length() == l.size && f.lastModified() == l.mtime)) continue
-            if (!f.exists() || toTrash(f, t.path, "${name} 刪除")) {
+            if (!f.exists() || toTrash(f, t.path, "被「$name」刪除")) {
                 index = index - t.path
                 tombs = tombs + (t.path to Tomb(t.path, l.hash, t.deletedAt, false))
                 changed = true
@@ -480,7 +480,7 @@ object Engine {
                 part.delete(); return false
             }
             // 舊版本先放進回收區，再把新檔放到位
-            if (target.exists() && !toTrash(target, e.path, "被 ${peer.name} 的新版本取代")) return false
+            if (target.exists() && !toTrash(target, e.path, "被「${peer.name}」的新版本取代")) return false
             target.parentFile?.mkdirs()
             if (!moveFile(part, target)) return false
             index = index + (e.path to FileEntry(e.path, target.length(), target.lastModified(), e.hash, e.vtime))

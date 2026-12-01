@@ -41,8 +41,8 @@ class ScreenshotTest {
         lastSync = now, fileCount = 1280, deviceName = "Galaxy S23 Ultra",
     )
     private val trash = listOf(
-        TrashItem("1", "相簿/首爾旅遊第一天.jpg", now - 2 * 86400_000L, "太太的手機 刪除", 3_000_000),
-        TrashItem("2", "文件/行程表.xlsx", now - 10 * 86400_000L, "被 太太的手機 的新版本取代", 30_000),
+        TrashItem("1", "相簿/首爾旅遊第一天.jpg", now - 2 * 86400_000L, "被「太太的手機」刪除", 3_000_000),
+        TrashItem("2", "文件/行程表.xlsx", now - 10 * 86400_000L, "被「太太的手機」的新版本取代", 30_000),
     )
 
     @Test
