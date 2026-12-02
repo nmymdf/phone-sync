@@ -460,7 +460,7 @@ class App(ctk.CTk, _DnD):
             "scanning": ("⟳", "整理檔案中…", "第一次比較久"),
             "no_peer": ("⇄", "等待其他裝置", "對方也要打開" + APP_NAME),
         }
-        icon, title, sub = table.get(ph, ("✔", "全部同步完成", "%s・%s 個檔案" % (time_text(st["lastSync"]), format(st["fileCount"], ","))))
+        icon, title, sub = table.get(ph, ("✔", "全部同步完成", "最後同步 " + time_text(st["lastSync"])))
         cv.create_text(size / 2, size / 2 - 34 * sc, text=icon, fill=color, font=fnt(40))
         cv.create_text(size / 2, size / 2 + 12 * sc, text=title, fill=color, font=fnt(19))
         cv.create_text(size / 2, size / 2 + 38 * sc, text=sub, fill=SUB, font=fnt(13))

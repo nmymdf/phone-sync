@@ -313,7 +313,6 @@ private fun FolderCard(s: UiState, a: Actions) {
             SmallButton("＋ 加入檔案", Modifier.weight(1f), a.addFiles)
             SmallButton("打開同步區", Modifier.weight(1f), a.openFolder)
         }
-        Text("也可以在相簿按「分享」→ $APP_NAME", color = C.sub, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
     }
 }
 
@@ -408,7 +407,7 @@ private fun StatusRing(s: UiState) {
                     Phase.SCANNING -> Triple(rememberVectorPainter(Icons.Default.Refresh), "整理檔案中…", "第一次比較久")
                     Phase.NO_FOLDER -> Triple(rememberVectorPainter(Icons.Default.Warning), "沒有存取權限", "請先完成授權")
                     Phase.NO_PEER -> Triple(rememberVectorPainter(Icons.Default.Search), "等待其他裝置", "對方也要打開$APP_NAME")
-                    else -> Triple(rememberVectorPainter(Icons.Default.Check), "全部同步完成", "${timeText(s.lastSync)}・${fmtNum(s.fileCount)} 個檔案")
+                    else -> Triple(rememberVectorPainter(Icons.Default.Check), "全部同步完成", "最後同步 ${timeText(s.lastSync)}")
                 }
                 Icon(icon, null, tint = color, modifier = Modifier.size(44.dp))
                 Text(title, color = color, fontSize = 19.sp, modifier = Modifier.padding(top = 4.dp))
@@ -419,10 +418,9 @@ private fun StatusRing(s: UiState) {
     if (syncing && t != null) {
         BigText(
             if (t.dir == Dir.SEND) "→ 正在傳給：${t.peerName}" else "← 正在接收：來自 ${t.peerName}",
-            color = C.gold, size = 16.sp, center = true, modifier = Modifier.fillMaxWidth().padding(top = 10.dp), maxLines = 1,
+            color = C.gold, size = 15.sp, center = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), maxLines = 1,
         )
-        BigText(t.file, size = 18.sp, center = true, modifier = Modifier.fillMaxWidth().padding(top = 4.dp), maxLines = 1)
-        if (t.count > 1) BigText("第 ${t.index} 個，共 ${t.count} 個", color = C.sub, size = 14.sp, center = true, modifier = Modifier.fillMaxWidth().padding(top = 2.dp))
+        BigText(t.file + if (t.count > 1) "（${t.index}/${t.count}）" else "", size = 17.sp, center = true, modifier = Modifier.fillMaxWidth().padding(top = 2.dp), maxLines = 1)
     } else if (s.phase == Phase.NO_PEER) {
         BigText("兩邊要連同一個 Wi-Fi 或熱點", color = C.sub, size = 15.sp, center = true, modifier = Modifier.fillMaxWidth().padding(top = 10.dp))
     }
