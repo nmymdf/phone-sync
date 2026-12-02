@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-手機同步 電腦版（Windows）
+飛鴿傳書 電腦版（Windows）
 作者：ArchieKUO
 
 打開視窗才同步，按 X 就完全關閉。同步區預設在 D:\\同步區（沒有 D 槽就放 C:\\同步區），桌面放一個捷徑。
@@ -21,7 +21,10 @@ import sync_core as core
 import firewall
 import threading
 
-VERSION = "0.3"
+VERSION = "0.4"
+APP_NAME = "飛鴿傳書"
+LINE = "#2F4170"
+RING = "#1A2848"
 ZOOM_MIN, ZOOM_MAX = 0.7, 1.6
 NAVY = "#14213D"
 CARD = "#1F2E52"
@@ -95,7 +98,7 @@ class App(ctk.CTk):
         # 整體縮放（字、按鈕、QR Code 一起）：Ctrl＋滾輪、Ctrl＋加號／減號、設定頁的按鈕
         self.zoom = float(self.e.settings.get("zoom", 1.0))
         ctk.set_widget_scaling(self.zoom)
-        self.title("手機同步")
+        self.title(APP_NAME)
         self.configure(fg_color=NAVY)
         self.geometry(self.e.settings.get("geom") or "%dx%d" % (self.W, 740))
         self.minsize(320, 380)
@@ -213,12 +216,20 @@ class App(ctk.CTk):
         self.body.pack(fill="both", expand=True)
         inner = ctk.CTkFrame(self.body, fg_color=NAVY)
         inner.pack(fill="x", padx=22, pady=(18, 18))
-        ctk.CTkLabel(inner, text=title, text_color=GOLD, font=F(32, "bold")).pack(fill="x")
-        ctk.CTkLabel(inner, text="作者：ArchieKUO　v" + VERSION, text_color=GOLD, font=F(17, slant="italic")).pack(fill="x", pady=(2, 16))
+        head = ctk.CTkFrame(inner, fg_color=NAVY)
+        head.pack()
+        ctk.CTkLabel(head, text="", image=self.dove_img(34)).pack(side="left", padx=(0, 8))
+        ctk.CTkLabel(head, text=title, text_color=GOLD, font=F(30, "bold")).pack(side="left")
+        ctk.CTkLabel(inner, text="作者：ArchieKUO　v" + VERSION, text_color=GOLD, font=F(15, slant="italic")).pack(fill="x", pady=(0, 14))
         return inner
 
+    def dove_img(self, size):
+        if not hasattr(self, "_dove"):
+            self._dove = Image.open(resource("dove.png"))
+        return ctk.CTkImage(self._dove, size=(size, size))
+
     def card(self, parent, border=None):
-        c = ctk.CTkFrame(parent, fg_color=CARD, corner_radius=16, border_width=2 if border else 0, border_color=border or CARD)
+        c = ctk.CTkFrame(parent, fg_color=CARD, corner_radius=16, border_width=2 if border else 1, border_color=border or LINE)
         c.pack(fill="x", pady=(0, 12))
         inner = ctk.CTkFrame(c, fg_color=CARD)
         inner.pack(fill="x", padx=18, pady=14)
@@ -285,100 +296,120 @@ class App(ctk.CTk):
     def render_main(self):
         st = self.e.state()
         self.sig = self.main_sig(st)
-        p = self.new_page("手機同步")
+        p = self.new_page(APP_NAME)
         if self.fw in ("block", "missing"):
             c = self.card(p, border=RED)
-            self.label(c, "⚠ 手機連不進這台電腦", RED, 22, anchor="center")
-            self.label(c, "Windows 防火牆擋住了。按下面按鈕，Windows 詢問時按「是」", SUB, 17, anchor="center", pady=(6, 10))
-            self.button(c, "修復連線", self.fw_fix)
+            self.label(c, "⚠ 手機連不進這台電腦", RED, 21, anchor="center")
+            self.label(c, "Windows 防火牆擋住了。按下面按鈕，Windows 詢問時按「是」", SUB, 16, anchor="center", pady=(6, 10))
+            self.button(c, "修復連線", self.fw_fix, size=21)
         self.message_box(p, st)
 
+        self.ring(p, st)
+
+        # 同步資料夾
         c = self.card(p)
-        self.label(c, "同步資料夾", SUB, 18)
         row = ctk.CTkFrame(c, fg_color=CARD)
-        row.pack(fill="x", pady=(6, 0))
-        ctk.CTkLabel(row, text=self.e.sync_dir, font=F(22), text_color=CREAM, anchor="w").pack(side="left", fill="x", expand=True)
-        ctk.CTkButton(row, text="打開", command=lambda: open_in_explorer(self.e.sync_dir), width=90, height=44, font=F(19),
+        row.pack(fill="x")
+        ctk.CTkLabel(row, text="同步資料夾　", font=F(16), text_color=SUB).pack(side="left")
+        ctk.CTkLabel(row, text=self.e.sync_dir, font=F(19), text_color=CREAM, anchor="w").pack(side="left", fill="x", expand=True)
+        ctk.CTkButton(row, text="打開", command=lambda: open_in_explorer(self.e.sync_dir), width=76, height=38, font=F(17),
                       fg_color="transparent", border_width=2, border_color=GOLD, text_color=GOLD, hover_color=DEEP,
-                      corner_radius=12).pack(side="right")
+                      corner_radius=10).pack(side="right")
 
-        c = self.card(p)
-        self.label(c, "已配對的手機", SUB, 18)
+        # 已配對的裝置（小卡片，兩個一排）
+        ctk.CTkLabel(p, text="已配對的裝置", font=F(15), text_color=SUB, anchor="w").pack(fill="x", pady=(2, 6))
         if not st["peers"]:
-            self.label(c, "還沒有配對的手機", pady=(6, 0))
-            self.label(c, "請按下方「加入新手機」", SUB, 18)
-        for peer in st["peers"]:
-            r = ctk.CTkFrame(c, fg_color=CARD)
-            r.pack(fill="x", pady=(8, 0))
-            ctk.CTkLabel(r, text=peer["name"], font=F(22), text_color=CREAM, anchor="w").pack(side="left")
-            txt = "—" if not st["on"] else ("已連線" if peer["online"] else "離線")
-            ctk.CTkLabel(r, text=txt, font=F(19), text_color=GREEN if st["on"] and peer["online"] else DIM).pack(side="right")
+            c = self.card(p)
+            self.label(c, "還沒有配對的裝置，請按下方「加入裝置」", SUB, 16, anchor="center")
+        for i in range(0, len(st["peers"]), 2):
+            row = ctk.CTkFrame(p, fg_color=NAVY)
+            row.pack(fill="x", pady=(0, 8))
+            row.columnconfigure((0, 1), weight=1, uniform="c")
+            for j, peer in enumerate(st["peers"][i:i + 2]):
+                chip = ctk.CTkFrame(row, fg_color=CARD, corner_radius=12, border_width=1, border_color=LINE)
+                chip.grid(row=0, column=j, sticky="ew", padx=(0 if j == 0 else 4, 4 if j == 0 else 0))
+                on = st["on"] and peer["online"]
+                inner = ctk.CTkFrame(chip, fg_color=CARD)
+                inner.pack(pady=9)
+                ctk.CTkLabel(inner, text="●", font=F(15), text_color=GREEN if on else DIM).pack(side="left", padx=(0, 6))
+                ctk.CTkLabel(inner, text=peer["name"], font=F(17), text_color=CREAM).pack(side="left")
 
-        self.status_card(p, st)
-
+        # 主要按鈕
         ph = st["phase"]
         if ph == "syncing":
-            self.button(p, "暫停", self.e.toggle_pause, filled=False, pady=(6, 0))
+            self.button(p, "暫停", self.e.toggle_pause, filled=False, size=21, pady=(8, 0))
         elif ph == "paused":
-            self.button(p, "繼續同步", self.e.toggle_pause, pady=(6, 0))
+            self.button(p, "繼續同步", self.e.toggle_pause, size=21, pady=(8, 0))
         elif ph == "off":
-            self.button(p, "開啟同步", self.e.start, pady=(6, 0))
+            self.button(p, "開啟同步", self.e.start, size=21, pady=(8, 0))
         else:
-            self.button(p, "立即同步", self.e.sync_now, pady=(6, 0))
-        link = ctk.CTkButton(p, text="＋ 加入新手機（用手機掃 QR Code）", command=self.show_pair, height=54, font=F(20),
-                             fg_color="transparent", hover_color=DEEP, text_color=GOLD)
-        link.pack(fill="x", pady=8)
-        row = ctk.CTkFrame(p, fg_color=NAVY)
-        row.pack(fill="x")
-        row.columnconfigure((0, 1), weight=1, uniform="b")
-        trash_txt = "回收區" if not st["trash"] else "回收區（%d）" % len(st["trash"])
-        ctk.CTkButton(row, text=trash_txt, command=self.show_trash, height=62, corner_radius=16, font=F(23), fg_color="transparent",
-                      border_width=2, border_color=GOLD, text_color=GOLD, hover_color=DEEP).grid(row=0, column=0, sticky="ew", padx=(0, 6))
-        ctk.CTkButton(row, text="設定", command=self.show_settings, height=62, corner_radius=16, font=F(23), fg_color="transparent",
-                      border_width=2, border_color=GOLD, text_color=GOLD, hover_color=DEEP).grid(row=0, column=1, sticky="ew", padx=(6, 0))
-        if st["on"]:
-            self.button(p, "關閉同步", self.e.stop, filled=False, color=RED, pady=(12, 0))
+            self.button(p, "立即同步", self.e.sync_now, size=21, pady=(8, 0))
 
-    def status_card(self, p, st):
-        c = self.card(p)
+        # 下面一排
+        nav = ctk.CTkFrame(p, fg_color=NAVY)
+        nav.pack(fill="x", pady=(10, 0))
+        nav.columnconfigure((0, 1, 2, 3), weight=1, uniform="n")
+        items = [("加入裝置", self.show_pair, GOLD),
+                 ("回收區" + ("（%d）" % len(st["trash"]) if st["trash"] else ""), self.show_trash, GOLD),
+                 ("設定", self.show_settings, GOLD),
+                 ("關閉同步", self.e.stop, RED) if st["on"] else ("開啟同步", self.e.start, GREEN)]
+        for k, (t, cmd, col) in enumerate(items):
+            ctk.CTkButton(nav, text=t, command=cmd, height=48, corner_radius=12, font=F(17), fg_color="transparent",
+                          hover_color=DEEP, text_color=col).grid(row=0, column=k, sticky="ew", padx=2)
+
+    def ring(self, p, st):
+        """中間的大圓環：平常顯示狀態，傳檔時變成進度環"""
+        import tkinter as tk
+        sc = self._get_widget_scaling()
+        size = int(184 * sc)
         ph, tr = st["phase"], st["transfer"]
+        color = {"idle": GREEN, "syncing": GOLD}.get(ph, AMBER)
+        cv = tk.Canvas(p, width=size, height=size, bg=NAVY, highlightthickness=0)
+        cv.pack(pady=(4, 6))
+        w = int(8 * sc)
+        pad = w // 2 + 1
+        cv.create_oval(pad, pad, size - pad, size - pad, fill=RING, outline=DEEP if ph == "syncing" else color, width=w)
+        fnt = lambda px, bold=False: (FONT, -int(px * sc), "bold" if bold else "normal")
         self.prog = None
         if ph == "syncing" and tr:
-            head = ("→ 正在傳給：" + tr.peer_name) if tr.dir == "send" else ("← 正在接收：來自 " + tr.peer_name)
-            self.label(c, head, GOLD, 20, anchor="center")
-            self.label(c, tr.file, CREAM, 22, anchor="center", pady=(8, 0))
-            bar = ctk.CTkProgressBar(c, height=18, corner_radius=9, fg_color=DEEP, progress_color=GOLD)
-            bar.pack(fill="x", pady=(12, 0))
-            row = ctk.CTkFrame(c, fg_color=CARD)
-            row.pack(fill="x", pady=(8, 0))
-            pct = ctk.CTkLabel(row, text="", font=F(21), text_color=CREAM)
-            pct.pack(side="left")
-            left = ctk.CTkLabel(row, text="", font=F(19), text_color=SUB)
-            left.pack(side="right")
-            if tr.count > 1:
-                self.label(c, "第 %d 個，共 %d 個檔案" % (tr.index, tr.count), SUB, 18, anchor="center", pady=(8, 0))
-            self.prog = (bar, pct, left)
+            arc = cv.create_arc(pad, pad, size - pad, size - pad, start=90, extent=0, style="arc", outline=GOLD, width=w)
+            pct = cv.create_text(size / 2, size / 2 - 10 * sc, text="", fill=GOLD, font=fnt(40, True))
+            left = cv.create_text(size / 2, size / 2 + 26 * sc, text="", fill=SUB, font=fnt(14))
+            self.prog = (cv, arc, pct, left)
             self.update_progress(tr)
+            head = ("→ 正在傳給：" + tr.peer_name) if tr.dir == "send" else ("← 正在接收：來自 " + tr.peer_name)
+            self.label(p, head, GOLD, 16, anchor="center")
+            self.label(p, tr.file, CREAM, 19, anchor="center", pady=(2, 0))
+            if tr.count > 1:
+                self.label(p, "第 %d 個，共 %d 個" % (tr.index, tr.count), SUB, 14, anchor="center")
+            ctk.CTkFrame(p, fg_color=NAVY, height=8).pack()
             return
         table = {
-            "off": ("⏸", AMBER, "同步已關閉", "不會收發檔案"),
-            "paused": ("⏸", AMBER, "已暫停同步", "按「繼續同步」恢復"),
-            "scanning": ("⏳", AMBER, "正在整理檔案…", "第一次會比較久，請稍候"),
-            "no_peer": ("⚠", AMBER, "等待其他手機連線", "手機也要打開「手機同步」，並連同一個網路"),
+            "off": ("⏸", "同步已關閉", "不會收發檔案"),
+            "paused": ("⏸", "已暫停", "按「繼續同步」"),
+            "scanning": ("⟳", "整理檔案中…", "第一次比較久"),
+            "no_peer": ("⇄", "等待其他裝置", "對方也要打開" + APP_NAME),
         }
-        icon, color, title, sub = table.get(ph, ("✔", GREEN, "全部同步完成",
-                                                 "最後同步 %s　共 %s 個檔案" % (time_text(st["lastSync"]), format(st["fileCount"], ","))))
-        self.label(c, icon + " " + title, color, 24, anchor="center")
-        self.label(c, sub, SUB, 18, anchor="center", pady=(6, 0))
+        icon, title, sub = table.get(ph, ("✔", "全部同步完成", "%s・%s 個檔案" % (time_text(st["lastSync"]), format(st["fileCount"], ","))))
+        cv.create_text(size / 2, size / 2 - 34 * sc, text=icon, fill=color, font=fnt(40))
+        cv.create_text(size / 2, size / 2 + 12 * sc, text=title, fill=color, font=fnt(19))
+        cv.create_text(size / 2, size / 2 + 38 * sc, text=sub, fill=SUB, font=fnt(13))
+        if ph == "no_peer":
+            self.label(p, "兩邊要連同一個網路（Wi-Fi 或網路線都可以）", SUB, 15, anchor="center", pady=(0, 8))
+        else:
+            ctk.CTkFrame(p, fg_color=NAVY, height=8).pack()
 
     def update_progress(self, tr):
         if not self.prog or not tr:
             return
-        bar, pct, left = self.prog
-        bar.set(tr.percent / 100)
-        pct.configure(text="%d%%" % tr.percent)
-        s = tr.seconds_left()
-        left.configure(text=core.fmt_size(tr.total) if s < 0 else ("還要約 %d 秒" % s if s < 60 else "還要約 %d 分鐘" % ((s + 30) // 60)))
+        cv, arc, pct, left = self.prog
+        try:
+            cv.itemconfigure(arc, extent=-3.6 * tr.percent)
+            cv.itemconfigure(pct, text="%d%%" % tr.percent)
+            s = tr.seconds_left()
+            cv.itemconfigure(left, text=core.fmt_size(tr.total) if s < 0 else ("還要約 %d 秒" % s if s < 60 else "還要約 %d 分鐘" % ((s + 30) // 60)))
+        except Exception:
+            pass
 
     def tick(self):
         try:
@@ -394,12 +425,12 @@ class App(ctk.CTk):
             print("tick:", ex)
         self.after(400, self.tick)
 
-    # ---------------- 加入新手機 ----------------
+    # ---------------- 加入裝置 ----------------
     def show_pair(self):
         self.page = "pair"
-        p = self.new_page("加入新手機")
+        p = self.new_page("加入裝置")
         c = self.card(p)
-        self.label(c, "在手機打開「手機同步」→「加入新手機」→ 按「掃描對方的 QR Code」，掃下面這個圖", size=20, anchor="center")
+        self.label(c, "在手機打開「%s」→「加入裝置」→ 按「掃描對方的 QR Code」，掃下面這個圖" % APP_NAME, size=20, anchor="center")
         q = max(200, min(330, self.wrap() - 60))
         img = qrcode.make(self.e.pair_code(), border=2).get_image().convert("RGB").resize((q * 2, q * 2), Image.NEAREST)
         box = ctk.CTkFrame(p, fg_color="white", corner_radius=16)
@@ -468,7 +499,7 @@ class App(ctk.CTk):
 
         st = self.e.state()
         c = self.card(p)
-        self.label(c, "已配對的手機", SUB, 18)
+        self.label(c, "已配對的裝置", SUB, 18)
         if not st["peers"]:
             self.label(c, "還沒有配對的手機", pady=(6, 0))
         checks = {}
@@ -486,11 +517,11 @@ class App(ctk.CTk):
             def remove():
                 ids = [i for i, (cb, _) in checks.items() if cb.get() == 1]
                 if not ids:
-                    hint.configure(text="請先勾選要移除的手機"); hint.pack(fill="x", pady=(8, 0)); return
+                    hint.configure(text="請先勾選要移除的裝置"); hint.pack(fill="x", pady=(8, 0)); return
                 names = "、".join(n for i, (cb, n) in checks.items() if i in ids)
-                self.confirm("移除手機", "確定要移除「%s」嗎？移除後就不會再跟它同步，檔案不會被刪掉。" % names, "移除",
+                self.confirm("移除裝置", "確定要移除「%s」嗎？移除後就不會再跟它同步，檔案不會被刪掉。" % names, "移除",
                              lambda: (self.e.remove_peers(ids), self.show_settings()))
-            self.button(c, "移除勾選的手機", remove, filled=False, color=RED, pady=(12, 0))
+            self.button(c, "移除勾選的裝置", remove, filled=False, color=RED, pady=(12, 0))
 
         self.button(p, "返回", self.show_main, filled=False, pady=(6, 0))
 

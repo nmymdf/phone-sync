@@ -40,7 +40,7 @@ jobs:
         shell: bash
         run: |
           VER=$(grep -oP '^VERSION = "\K[^"]+' phone_sync.py)
-          pyinstaller --onefile --windowed --collect-data customtkinter --icon icon.ico --add-data "icon.ico;." --name "PhoneSync_v${VER}" phone_sync.py
+          pyinstaller --onefile --windowed --collect-data customtkinter --icon icon.ico --add-data "icon.ico;." --add-data "dove.png;." --name "PhoneSync_v${VER}" phone_sync.py
           ls dist
 
       - name: 放到 exe 分支
