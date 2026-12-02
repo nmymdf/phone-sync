@@ -200,6 +200,8 @@ class Engine:
         self.wake = threading.Event()
         self.beacon_now = threading.Event()
         self.pull_queue = set()
+        self.excluded = set()       # 這次不同步的裝置（每次打開都是全部勾選）
+        self.no_relay = set()       # 對方有指定對象：從它拿到新檔後不轉告別台
         self.manual = False
         self.jobs = queue.Queue()     # 在工作執行緒上執行的動作（還原、刪除、換資料夾）
         self.server = None
@@ -294,6 +296,12 @@ class Engine:
         self.paused = not self.paused
         if not self.paused:
             self.sync_now()
+
+    def toggle_selected(self, pid):
+        if pid in self.excluded:
+            self.excluded.discard(pid)
+        else:
+            self.excluded.add(pid)
 
     def rename(self, n):
         n = n.strip() or socket.gethostname()
@@ -444,12 +452,13 @@ class Engine:
                 is_manual, self.manual = self.manual, False
                 self._scan()
                 self._purge_trash()
-                online = self.online_peers()
-                if is_manual and not online:
+                none_selected = is_manual and self.peers and all(pid in self.excluded for pid in self.peers)
+                online = [p for p in self.online_peers() if p["id"] not in self.excluded]
+                if is_manual and not online and not none_selected:
                     for _ in range(8):
                         self.beacon_now.set()
                         time.sleep(1)
-                        online = self.online_peers()
+                        online = [p for p in self.online_peers() if p["id"] not in self.excluded]
                         if online or not self.running:
                             break
                 targets = list(self.pull_queue)
@@ -468,11 +477,15 @@ class Engine:
                         changed_from.add(pid)
                     elif r == "failed":
                         all_ok = False
+                relay_from = changed_from - self.no_relay
+                self.no_relay -= set(targets)
                 if is_manual:
-                    self._notify(set())
-                elif changed_from:
-                    self._notify(changed_from)
-                if is_manual and not online:
+                    self._notify(set(self.excluded), only_me=bool(self.excluded))
+                elif relay_from:
+                    self._notify(changed_from | self.excluded)
+                if none_selected:
+                    self.show("請至少勾選一台要同步的裝置")
+                elif is_manual and not online:
                     self.show("找不到其他手機。請在手機上打開「手機同步」，並連同一個網路。")
                 if targets and all_ok:
                     self.settings["lastSync"] = now_ms(); self._save_settings()
@@ -603,14 +616,14 @@ class Engine:
             print("download", e["p"], ex)
             return False
 
-    def _notify(self, exclude):
+    def _notify(self, exclude, only_me=False):
         for p in self.online_peers():
             if p["id"] in exclude:
                 continue
 
             def go(p=p):
                 try:
-                    with Conn(p["ip"], self._req("notify"), port=self._port(p), read_s=5):
+                    with Conn(p["ip"], self._req("notify", nr=only_me), port=self._port(p), read_s=5):
                         pass
                 except Exception as e:
                     print("notify", p["name"], e)
@@ -668,6 +681,8 @@ class Engine:
             elif op == "notify":
                 write_header(w, {"ok": True})
                 if not self.paused:
+                    if h.get("nr"):
+                        self.no_relay.add(pid)
                     self.pull_queue.add(pid); self.wake.set()
             else:
                 write_header(w, {"ok": True, "name": self.name})
@@ -966,4 +981,5 @@ class Engine:
             "peers": [{"id": p["id"], "name": p["name"], "online": t - p["seen"] < ONLINE_MS} for p in peers],
             "lastSync": self.settings["lastSync"], "fileCount": len(self.index),
             "trash": sorted(self.trash, key=lambda x: -x["d"]), "on": self.running,
+            "excluded": set(self.excluded),
         }

@@ -21,7 +21,7 @@ import sync_core as core
 import firewall
 import threading
 
-VERSION = "0.5"
+VERSION = "0.6"
 APP_NAME = "飛鴿傳書"
 LINE = "#2F4170"
 RING = "#1A2848"
@@ -349,7 +349,7 @@ class App(ctk.CTk, _DnD):
     def main_sig(self, st):
         tr = st["transfer"]
         return (st["phase"], st["message"], tuple((p["name"], p["online"]) for p in st["peers"]),
-                st["lastSync"], st["fileCount"], len(st["trash"]), st["on"], self.fw,
+                st["lastSync"], st["fileCount"], len(st["trash"]), st["on"], self.fw, tuple(sorted(st.get("excluded", ()))),
                 (tr.dir, tr.file, tr.peer_name, tr.index, tr.count) if tr else None)
 
     def render_main(self):
@@ -386,23 +386,48 @@ class App(ctk.CTk, _DnD):
                 row=0, column=k, sticky="ew", padx=(0, 4) if k == 0 else (4, 0))
         self.drop_card = (card, hint)
 
-        # 已配對的裝置（小卡片，兩個一排）
-        ctk.CTkLabel(p, text="已配對的裝置", font=F(15), text_color=SUB, anchor="w").pack(fill="x", pady=(2, 6))
+        # 已配對的裝置（小卡片，兩個一排；點一下切換這次要不要同步）
+        hdr = ctk.CTkFrame(p, fg_color=NAVY)
+        hdr.pack(fill="x", pady=(2, 6))
+        ctk.CTkLabel(hdr, text="已配對的裝置", font=F(15), text_color=SUB).pack(side="left")
+        if st["peers"]:
+            ctk.CTkLabel(hdr, text="點一下可取消", font=F(13), text_color=SUB).pack(side="right")
         if not st["peers"]:
             c = self.card(p)
             self.label(c, "還沒有配對的裝置，請按下方「加入裝置」", SUB, 16, anchor="center")
+        excl = st.get("excluded", set())
         for i in range(0, len(st["peers"]), 2):
             row = ctk.CTkFrame(p, fg_color=NAVY)
             row.pack(fill="x", pady=(0, 8))
             row.columnconfigure((0, 1), weight=1, uniform="c")
             for j, peer in enumerate(st["peers"][i:i + 2]):
-                chip = ctk.CTkFrame(row, fg_color=CARD, corner_radius=12, border_width=1, border_color=LINE)
+                sel = peer["id"] not in excl
+                chip = ctk.CTkFrame(row, fg_color="#26365F" if sel else "#1A2443", corner_radius=12,
+                                    border_width=2 if sel else 1, border_color=GOLD if sel else "#4A5A80", cursor="hand2")
                 chip.grid(row=0, column=j, sticky="ew", padx=(0 if j == 0 else 4, 4 if j == 0 else 0))
                 on = st["on"] and peer["online"]
-                inner = ctk.CTkFrame(chip, fg_color=CARD)
+                inner = ctk.CTkFrame(chip, fg_color="transparent")
                 inner.pack(pady=9)
-                ctk.CTkLabel(inner, text="●", font=F(15), text_color=GREEN if on else DIM).pack(side="left", padx=(0, 6))
-                ctk.CTkLabel(inner, text=peer["name"], font=F(17), text_color=CREAM).pack(side="left")
+                parts = [
+                    ctk.CTkLabel(inner, text="☑" if sel else "☐", font=F(19), text_color=GOLD if sel else DIM),
+                    ctk.CTkLabel(inner, text="●", font=F(14), text_color=GREEN if on else DIM),
+                    ctk.CTkLabel(inner, text=peer["name"], font=F(17), text_color=CREAM if sel else DIM),
+                ]
+                for k, w in enumerate(parts):
+                    w.pack(side="left", padx=(0, 6 if k < 2 else 0))
+                click = lambda ev, pid=peer["id"]: (self.e.toggle_selected(pid), self.render_main())
+                for w in [chip, inner] + parts:
+                    w.bind("<Button-1>", click)
+        ph0 = st["phase"]
+        if st["peers"] and ph0 not in ("syncing", "off"):
+            selected = [pp for pp in st["peers"] if pp["id"] not in excl]
+            if not selected:
+                txt, col = "請至少勾選一台", RED
+            elif len(selected) == len(st["peers"]):
+                txt, col = "這次同步：全部（%d 台）" % len(selected), SUB
+            else:
+                txt, col = "這次同步：" + "、".join(pp["name"] for pp in selected), GOLD
+            ctk.CTkLabel(p, text=txt, font=F(14), text_color=col).pack(fill="x", pady=(2, 0))
 
         # 主要按鈕
         ph = st["phase"]
@@ -735,7 +760,7 @@ def smoke():
         "2_sending": dict(phase="syncing", transfer=tr, on=True),
         "3_off": dict(phase="off", transfer=None, on=False),
     }
-    base = {"message": None, "peers": sample_peers, "lastSync": t0, "fileCount": 1280, "trash": trash}
+    base = {"message": None, "peers": sample_peers, "lastSync": t0, "fileCount": 1280, "trash": trash, "excluded": {"b"}}
     cur = dict(states["1_main"])
     e.state = lambda: dict(base, **cur)
     e.peers = {p["id"]: {"id": p["id"], "name": p["name"], "ip": "1.2.3.4", "seen": t0 if p["online"] else 0} for p in sample_peers}
