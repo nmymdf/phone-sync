@@ -72,6 +72,15 @@ object Engine {
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private val beaconNow = Channel<Unit>(Channel.CONFLATED)
     private val pullQueue: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    /** 這次不同步的裝置（點掉的小卡片）。每次打開 App 都是全部勾選 */
+    private val excluded: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    /** 對方只想跟我同步（有點掉別台）：從它拿到新檔後不再轉告其他裝置 */
+    private val noRelay: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    fun toggleSelected(id: String) {
+        if (!excluded.remove(id)) excluded += id
+        refreshUi()
+    }
     private val manual = AtomicBoolean(false)
 
     @Volatile private var transfer: Transfer? = null
@@ -423,13 +432,14 @@ object Engine {
                 val localChanged = scanLocal()
                 purgeTrash()
 
-                var online = peers.values.filter { it.online && it.ip != null }
-                if (isManual && online.isEmpty()) {
+                val noneSelected = isManual && peers.isNotEmpty() && peers.keys.all { it in excluded }
+                var online = peers.values.filter { it.online && it.ip != null && it.id !in excluded }
+                if (isManual && online.isEmpty() && !noneSelected) {
                     // 剛打開 App 時可能還沒找到對方，多等幾秒
                     for (k in 0 until 8) {
                         beaconNow.trySend(Unit)
                         delay(1000)
-                        online = peers.values.filter { it.online && it.ip != null }
+                        online = peers.values.filter { it.online && it.ip != null && it.id !in excluded }
                         if (online.isNotEmpty() || !running) break
                     }
                 }
@@ -450,12 +460,16 @@ object Engine {
                     }
                 }
 
-                // 按了才同步：按的那支通知大家來拉；收到新檔的再轉告其他手機
+                // 按了才同步：按的那支通知勾選的裝置來拉；收到新檔的再轉告其他裝置（對方有指定對象時不轉告）
+                val relayFrom = changedFrom - noRelay
+                noRelay.removeAll(targets)
                 when {
-                    isManual -> notifyPeers(exclude = emptySet())
-                    changedFrom.isNotEmpty() -> notifyPeers(exclude = changedFrom)
+                    isManual -> notifyPeers(exclude = excluded.toSet(), onlyMe = excluded.isNotEmpty())
+                    relayFrom.isNotEmpty() -> notifyPeers(exclude = changedFrom + excluded)
                 }
-                if (isManual && online.isEmpty()) {
+                if (noneSelected) {
+                    showMessage("請至少勾選一台要同步的裝置")
+                } else if (isManual && online.isEmpty()) {
                     showMessage("找不到其他裝置。請在另一邊也打開「飛鴿傳書」，並連同一個 Wi-Fi 或熱點。")
                 }
                 if (localChanged) Log.i(TAG, "local changed")
@@ -644,11 +658,11 @@ object Engine {
         }
     }
 
-    private fun notifyPeers(exclude: Set<String>) {
+    private fun notifyPeers(exclude: Set<String>, onlyMe: Boolean = false) {
         val list = peers.values.filter { it.online && it.ip != null && it.id !in exclude }
         for (p in list) scope.launch {
             try {
-                Net.open(p.ip!!, request("notify"), readMs = 5000).use { }
+                Net.open(p.ip!!, request("notify").put("nr", onlyMe), readMs = 5000).use { }
             } catch (e: Exception) {
                 Log.i(TAG, "notify ${p.name}: $e")
             }
@@ -730,6 +744,7 @@ object Engine {
                     "notify" -> {
                         Net.writeHeader(out, JSONObject().put("ok", true))
                         if (!paused) {
+                            if (h.optBoolean("nr")) noRelay += id
                             pullQueue += id; wake.trySend(Unit)
                         }
                     }
@@ -1086,6 +1101,7 @@ object Engine {
             syncOn = running,
             propagateDelete = store.propagateDelete,
             trash = trash.sortedByDescending { it.deletedAt },
+            excluded = excluded.toSet(),
         )
     }
 }

@@ -109,6 +109,8 @@ data class UiState(
     val syncOn: Boolean = true,
     val propagateDelete: Boolean = false,
     val trash: List<TrashItem> = emptyList(),
+    /** 這次不同步的裝置 */
+    val excluded: Set<String> = emptySet(),
 )
 
 fun List<FileEntry>.toJsonArray() = JSONArray().also { a -> forEach { a.put(it.toJson()) } }

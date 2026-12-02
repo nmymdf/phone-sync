@@ -234,6 +234,7 @@ class Actions(
     val setOn: (Boolean) -> Unit = {},
     val addFiles: () -> Unit = {},
     val openFolder: () -> Unit = {},
+    val toggle: (String) -> Unit = {},
 )
 
 @Composable
@@ -258,26 +259,35 @@ fun MainScreen(s: UiState, a: Actions) {
             StatusRing(s)
             Spacer(Modifier.height(14.dp))
             FolderCard(s, a)
-            Text("已配對的裝置", color = C.sub, fontSize = 15.sp, modifier = Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 6.dp))
+            Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 6.dp)) {
+                Text("已配對的裝置", color = C.sub, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                if (s.peers.isNotEmpty()) Text("點一下可取消", color = C.sub, fontSize = 13.sp)
+            }
             if (s.peers.isEmpty()) {
                 Chip(Modifier.fillMaxWidth()) { BigText("還沒有配對的裝置，請按下方「加入裝置」", color = C.sub, size = 15.sp, center = true, modifier = Modifier.fillMaxWidth()) }
             }
             s.peers.chunked(2).forEach { pair ->
                 Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     pair.forEach { p ->
-                        Chip(Modifier.weight(1f)) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                                Box(Modifier.size(10.dp).clip(RoundedCornerShape(5.dp)).background(if (s.syncOn && p.online) C.green else C.dim))
-                                Spacer(Modifier.width(6.dp))
-                                Text(p.name, color = C.cream, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
+                        PeerChip(p, selected = p.id !in s.excluded, syncOn = s.syncOn, modifier = Modifier.weight(1f)) { a.toggle(p.id) }
                     }
                     if (pair.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
         }
-        Spacer(Modifier.height(10.dp))
+        if (s.peers.isNotEmpty() && s.phase != Phase.SYNCING && s.phase != Phase.OFF) {
+            val sel = s.peers.filter { it.id !in s.excluded }
+            val txt = when {
+                sel.isEmpty() -> "請至少勾選一台"
+                sel.size == s.peers.size -> "這次同步：全部（${sel.size} 台）"
+                else -> "這次同步：" + sel.joinToString("、") { it.name }
+            }
+            Text(
+                txt, color = if (sel.size == s.peers.size) C.sub else if (sel.isEmpty()) C.red else C.gold, fontSize = 14.sp,
+                textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+            )
+        }
+        Spacer(Modifier.height(8.dp))
         when (s.phase) {
             Phase.SYNCING -> GoldButton("暫停", filled = false, onClick = a.togglePause)
             Phase.PAUSED -> GoldButton("繼續同步", onClick = a.togglePause)
@@ -333,6 +343,30 @@ private fun Modifier.dashedBorder(color: Color, radius: Dp) = drawBehind {
         cornerRadius = CornerRadius(radius.toPx()),
         style = Stroke(stroke, pathEffect = PathEffect.dashPathEffect(floatArrayOf(8.dp.toPx(), 5.dp.toPx()))),
     )
+}
+
+/** 已配對裝置的小卡片：點一下切換這次要不要同步 */
+@Composable
+private fun PeerChip(p: Peer, selected: Boolean, syncOn: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(12.dp)
+    Row(
+        modifier.clip(shape)
+            .background(if (selected) Color(0xFF26365F) else Color(0xFF1A2443))
+            .then(if (selected) Modifier.border(2.dp, C.gold, shape) else Modifier.dashedBorder(Color(0xFF4A5A80), 12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(18.dp).clip(RoundedCornerShape(4.dp))
+                .then(if (selected) Modifier.background(C.gold) else Modifier.border(1.5.dp, C.dim, RoundedCornerShape(4.dp))),
+            contentAlignment = Alignment.Center,
+        ) { if (selected) Icon(Icons.Default.Check, null, tint = C.navy, modifier = Modifier.size(14.dp)) }
+        Spacer(Modifier.width(6.dp))
+        Box(Modifier.size(9.dp).clip(RoundedCornerShape(5.dp)).background(if (syncOn && p.online) C.green else C.dim))
+        Spacer(Modifier.width(5.dp))
+        Text(p.name, color = if (selected) C.cream else C.dim, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
 }
 
 @Composable

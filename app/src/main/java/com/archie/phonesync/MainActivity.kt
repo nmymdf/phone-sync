@@ -102,6 +102,7 @@ class MainActivity : ComponentActivity() {
                             openTrash = { screen.value = Screen.TRASH },
                             setOn = Engine::setOn,
                             addFiles = { pickFiles.launch(arrayOf("*/*")) },
+                            toggle = Engine::toggleSelected,
                             openFolder = {
                                 if (!FolderOpener.open(this, Engine.store.syncDir)) screen.value = Screen.FILES
                             },
