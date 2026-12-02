@@ -53,6 +53,10 @@ class MainActivity : ComponentActivity() {
         pendingFolder = f
     }
 
+    private val pickFiles = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) Engine.importUris(this, uris)
+    }
+
     private val perm = registerForActivityResult(ActivityResultContracts.RequestPermission()) { tick.value++ }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -63,6 +67,7 @@ class MainActivity : ComponentActivity() {
         // 打開 App，同步就是開的（要關自己按「關閉同步」）
         if (savedInstanceState == null && screen.value == Screen.MAIN) Engine.start()
         if (intent?.getBooleanExtra(EXTRA_FILES, false) == true && screen.value == Screen.MAIN) screen.value = Screen.FILES
+        if (savedInstanceState == null) handleShare(intent)
 
         zoom.value = Engine.store.zoom
         setContent {
@@ -81,12 +86,10 @@ class MainActivity : ComponentActivity() {
                         askStorage = ::askStorage,
                         askNotify = { if (Build.VERSION.SDK_INT >= 33) perm.launch(Manifest.permission.POST_NOTIFICATIONS) },
                         done = {
-                            val first = !sp.getBoolean("setupDone", false)
                             sp.edit().putBoolean("setupDone", true).apply()
                             Engine.store.syncDir.mkdirs()
                             Engine.start()
                             screen.value = Screen.MAIN
-                            if (first) FolderOpener.pinShortcut(this)
                         },
                     )
                     Screen.MAIN -> MainScreen(
@@ -98,6 +101,10 @@ class MainActivity : ComponentActivity() {
                             openSettings = { screen.value = Screen.SETTINGS },
                             openTrash = { screen.value = Screen.TRASH },
                             setOn = Engine::setOn,
+                            addFiles = { pickFiles.launch(arrayOf("*/*")) },
+                            openFolder = {
+                                if (!FolderOpener.open(this, Engine.store.syncDir)) screen.value = Screen.FILES
+                            },
                         ),
                     )
                     Screen.PAIR -> PairScreen(s, qr, onScan = ::startScan, onBack = { screen.value = Screen.MAIN })
@@ -143,8 +150,33 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** 從相簿等 App 按「分享 → 飛鴿傳書」進來的檔案 */
+    private fun handleShare(i: Intent?) {
+        if (i == null) return
+        val uris: List<Uri> = when (i.action) {
+            Intent.ACTION_SEND -> listOfNotNull(
+                if (Build.VERSION.SDK_INT >= 33) i.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                else @Suppress("DEPRECATION") i.getParcelableExtra(Intent.EXTRA_STREAM),
+            )
+            Intent.ACTION_SEND_MULTIPLE -> (
+                if (Build.VERSION.SDK_INT >= 33) i.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                else @Suppress("DEPRECATION") i.getParcelableArrayListExtra(Intent.EXTRA_STREAM)
+                ) ?: emptyList()
+            else -> emptyList()
+        }
+        if (uris.isEmpty()) return
+        i.action = null
+        if (screen.value == Screen.SETUP) {
+            Engine.showMessage("請先完成設定，再分享一次"); return
+        }
+        screen.value = Screen.MAIN
+        if (!Engine.isOn) Engine.start()
+        Engine.importUris(this, uris)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        handleShare(intent)
         if (intent.getBooleanExtra(EXTRA_FILES, false) && screen.value != Screen.SETUP) screen.value = Screen.FILES
     }
 

@@ -72,7 +72,11 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.StrokeCap
@@ -228,6 +232,8 @@ class Actions(
     val openSettings: () -> Unit = {},
     val openTrash: () -> Unit = {},
     val setOn: (Boolean) -> Unit = {},
+    val addFiles: () -> Unit = {},
+    val openFolder: () -> Unit = {},
 )
 
 @Composable
@@ -250,16 +256,8 @@ fun MainScreen(s: UiState, a: Actions) {
                 ) { BigText(m, size = 17.sp, center = true, modifier = Modifier.fillMaxWidth(), maxLines = 5) }
             }
             StatusRing(s)
-            Spacer(Modifier.height(16.dp))
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(C.card)
-                    .border(1.dp, C.line, RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(painterResource(R.drawable.ic_folder), null, tint = C.gold, modifier = Modifier.size(24.dp))
-                Spacer(Modifier.width(10.dp))
-                BigText(s.folder, size = 18.sp, maxLines = 1, modifier = Modifier.weight(1f))
-            }
+            Spacer(Modifier.height(14.dp))
+            FolderCard(s, a)
             Text("已配對的裝置", color = C.sub, fontSize = 15.sp, modifier = Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 6.dp))
             if (s.peers.isEmpty()) {
                 Chip(Modifier.fillMaxWidth()) { BigText("還沒有配對的裝置，請按下方「加入裝置」", color = C.sub, size = 15.sp, center = true, modifier = Modifier.fillMaxWidth()) }
@@ -295,6 +293,47 @@ fun MainScreen(s: UiState, a: Actions) {
             else NavItem(painterResource(R.drawable.ic_power), "開啟同步", C.green) { a.setOn(true) }
         }
     }
+}
+
+/** 同步區卡片：加入檔案、打開同步區 */
+@Composable
+private fun FolderCard(s: UiState, a: Actions) {
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(C.card)
+            .dashedBorder(C.gold, 14.dp).padding(horizontal = 14.dp, vertical = 12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(painterResource(R.drawable.ic_folder), null, tint = C.gold, modifier = Modifier.size(24.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("同步區", color = C.cream, fontSize = 18.sp, modifier = Modifier.weight(1f))
+            Text("${fmtNum(s.fileCount)} 個檔案", color = C.sub, fontSize = 14.sp)
+        }
+        Text(s.folder, color = C.sub, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 32.dp, top = 2.dp, bottom = 10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SmallButton("＋ 加入檔案", Modifier.weight(1f), a.addFiles)
+            SmallButton("打開同步區", Modifier.weight(1f), a.openFolder)
+        }
+        Text("也可以在相簿按「分享」→ $APP_NAME", color = C.sub, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+    }
+}
+
+@Composable
+private fun SmallButton(text: String, modifier: Modifier, onClick: () -> Unit) {
+    Box(
+        modifier.heightIn(min = 46.dp).clip(RoundedCornerShape(10.dp)).border(1.5.dp, C.gold, RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick).padding(horizontal = 4.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text(text, color = C.gold, fontSize = 16.sp, maxLines = 1) }
+}
+
+/** 金色虛線框 */
+private fun Modifier.dashedBorder(color: Color, radius: Dp) = drawBehind {
+    val stroke = 1.5.dp.toPx()
+    drawRoundRect(
+        color, topLeft = Offset(stroke / 2, stroke / 2), size = Size(size.width - stroke, size.height - stroke),
+        cornerRadius = CornerRadius(radius.toPx()),
+        style = Stroke(stroke, pathEffect = PathEffect.dashPathEffect(floatArrayOf(8.dp.toPx(), 5.dp.toPx()))),
+    )
 }
 
 @Composable
@@ -336,7 +375,7 @@ private fun StatusRing(s: UiState) {
         Phase.NO_FOLDER -> C.red
         else -> C.amber
     }
-    Box(Modifier.size(184.dp), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(168.dp), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
             val stroke = 8.dp.toPx()
             val r = size.minDimension / 2 - stroke / 2
@@ -617,7 +656,6 @@ fun SetupScreen(
         }
         if (warn && !st.storage) BigText("第 1 項「允許存取檔案」一定要完成", color = C.red, size = 17.sp, center = true, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp))
         GoldButton("開始使用", color = if (st.storage) C.gold else C.off) { if (st.storage) done() else warn = true }
-        if (st.storage) BigText("按下後會問你要不要在桌面放「同步區」圖示", color = C.sub, size = 13.sp, center = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
     }
 }
 

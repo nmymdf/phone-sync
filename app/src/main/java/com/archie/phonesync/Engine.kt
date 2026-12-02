@@ -947,6 +947,58 @@ object Engine {
         File(root, SyncFiles.TMP_DIR).listFiles()?.forEach { if (now - it.lastModified() > 7 * DAY) it.delete() }
     }
 
+    /**
+     * 把挑選或分享進來的檔案複製到同步區（同名就自動改名，不覆蓋），完成後自動同步。
+     * 檔案剛寫好要等幾秒才算「放好了」，所以稍等一下再按同步。
+     */
+    fun importUris(ctx: Context, uris: List<android.net.Uri>) {
+        if (uris.isEmpty()) return
+        if (!storageOk(app)) {
+            showMessage("還沒允許存取檔案，請先到「設定」完成授權"); return
+        }
+        val cr = ctx.applicationContext.contentResolver
+        showMessage("正在加入 ${uris.size} 個檔案…")
+        scope.launch {
+            val root = store.syncDir.apply { mkdirs() }
+            var ok = 0
+            for (u in uris) {
+                try {
+                    var name = "檔案"
+                    cr.query(u, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                        if (c.moveToFirst()) c.getString(0)?.let { name = it }
+                    }
+                    name = name.replace('/', '_').trimStart('.').ifEmpty { "檔案" }
+                    val dest = uniqueFile(File(root, name))
+                    val tmp = File(root, "${SyncFiles.TMP_DIR}/import_${System.nanoTime()}").apply { parentFile?.mkdirs() }
+                    cr.openInputStream(u)?.use { ins -> tmp.outputStream().use { ins.copyTo(it, 1 shl 16) } } ?: continue
+                    if (moveFile(tmp, dest)) {
+                        ok++; mediaScan(dest)
+                    } else tmp.delete()
+                } catch (e: Exception) {
+                    Log.w(TAG, "import $u", e)
+                }
+            }
+            if (ok == 0) {
+                showMessage("沒有加入任何檔案"); return@launch
+            }
+            showMessage("已加入 $ok 個檔案，馬上同步")
+            delay(SyncFiles.SETTLE_MS + 600)
+            syncNow()
+        }
+    }
+
+    private fun uniqueFile(f: File): File {
+        if (!f.exists()) return f
+        val base = f.nameWithoutExtension
+        val ext = f.extension.let { if (it.isEmpty()) "" else ".$it" }
+        var i = 2
+        while (true) {
+            val c = File(f.parentFile, "$base ($i)$ext")
+            if (!c.exists()) return c
+            i++
+        }
+    }
+
     /** 同步區的檔案，最新的在前面 */
     fun listFiles(): List<FileEntry> = index.values.sortedByDescending { it.vtime }
 
