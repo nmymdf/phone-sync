@@ -65,6 +65,21 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.offset
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import kotlin.math.roundToInt
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -83,6 +98,27 @@ object C {
     val green = Color(0xFF7ED6A5)
     val amber = Color(0xFFF2C46B)
     val red = Color(0xFFFF8A80)
+    val line = Color(0xFF2F4170)
+    val ring = Color(0xFF1A2848)
+    val off = Color(0xFF3A4A70)
+}
+
+const val APP_NAME = "飛鴿傳書"
+
+private val bgBrush = Brush.verticalGradient(listOf(Color(0xFF1A294D), Color(0xFF0E1730)))
+
+/** 每頁最上面：金色飛鴿＋標題＋作者與版本 */
+@Composable
+private fun Header(title: String, version: String) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+        Icon(painterResource(R.drawable.ic_dove), null, tint = C.gold, modifier = Modifier.size(32.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(title, color = C.gold, fontSize = 28.sp, fontWeight = FontWeight.Medium)
+    }
+    Text(
+        "作者：ArchieKUO　v$version", color = C.gold, fontSize = 14.sp, fontStyle = FontStyle.Italic,
+        textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+    )
 }
 
 @Composable
@@ -98,17 +134,14 @@ private fun Page(title: String, version: String, content: @Composable ColumnScop
     Column(
         Modifier
             .fillMaxSize()
-            .background(C.navy)
+            .background(bgBrush)
             .safeDrawingPadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 18.dp, vertical = 16.dp),
+            .padding(horizontal = 18.dp, vertical = 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(title, color = C.gold, fontSize = 30.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-        Text(
-            "作者：ArchieKUO　v$version", color = C.gold, fontSize = 17.sp, fontStyle = FontStyle.Italic,
-            textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 18.dp),
-        )
+        Header(title, version)
+        Spacer(Modifier.height(16.dp))
         content()
     }
 }
@@ -121,27 +154,28 @@ private fun Card(modifier: Modifier = Modifier, content: @Composable ColumnScope
             .padding(bottom = 12.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(C.card)
-            .padding(horizontal = 18.dp, vertical = 16.dp),
+            .border(1.dp, C.line, RoundedCornerShape(16.dp))
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         content = content,
     )
 }
 
 @Composable
-private fun Label(t: String) = Text(t, color = C.sub, fontSize = 18.sp)
+private fun Label(t: String) = Text(t, color = C.sub, fontSize = 16.sp)
 
 @Composable
-private fun BigText(t: String, color: Color = C.cream, size: TextUnit = 22.sp, modifier: Modifier = Modifier, center: Boolean = false, maxLines: Int = 3) =
+private fun BigText(t: String, color: Color = C.cream, size: TextUnit = 20.sp, modifier: Modifier = Modifier, center: Boolean = false, maxLines: Int = 3) =
     Text(
         t, color = color, fontSize = size, lineHeight = size * 1.3f, modifier = modifier,
         textAlign = if (center) TextAlign.Center else TextAlign.Start, maxLines = maxLines, overflow = TextOverflow.Ellipsis,
     )
 
 @Composable
-private fun GoldButton(text: String, modifier: Modifier = Modifier.fillMaxWidth(), filled: Boolean = true, color: Color = C.gold, size: TextUnit = 23.sp, onClick: () -> Unit) {
+private fun GoldButton(text: String, modifier: Modifier = Modifier.fillMaxWidth(), filled: Boolean = true, color: Color = C.gold, size: TextUnit = 21.sp, onClick: () -> Unit) {
     val shape = RoundedCornerShape(16.dp)
     Box(
         modifier
-            .heightIn(min = 64.dp)
+            .heightIn(min = 56.dp)
             .clip(shape)
             .then(if (filled) Modifier.background(color) else Modifier.border(2.dp, color, shape))
             .clickable(onClick = onClick)
@@ -156,7 +190,7 @@ private fun GoldButton(text: String, modifier: Modifier = Modifier.fillMaxWidth(
 }
 
 @Composable
-private fun RowScope.HalfButton(text: String, color: Color = C.gold, size: TextUnit = 23.sp, onClick: () -> Unit) =
+private fun RowScope.HalfButton(text: String, color: Color = C.gold, size: TextUnit = 21.sp, onClick: () -> Unit) =
     GoldButton(text, Modifier.weight(1f), filled = false, color = color, size = size, onClick = onClick)
 
 @Composable
@@ -197,79 +231,128 @@ class Actions(
 )
 
 @Composable
-fun MainScreen(s: UiState, a: Actions) = Page("手機同步", s.version) {
-    s.message?.let { m ->
-        Card(Modifier.border(2.dp, C.gold, RoundedCornerShape(16.dp))) { BigText(m, size = 20.sp, center = true, modifier = Modifier.fillMaxWidth(), maxLines = 5) }
-    }
-
-    Card {
-        Label("同步資料夾")
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
-            Icon(painterResource(R.drawable.ic_folder), null, tint = C.gold, modifier = Modifier.size(28.dp))
-            Spacer(Modifier.width(10.dp))
-            BigText(s.folder, maxLines = 2)
-        }
-    }
-
-    Card {
-        Label("已配對的手機")
-        if (s.peers.isEmpty()) {
-            BigText("還沒有配對的手機", modifier = Modifier.padding(top = 6.dp))
-            BigText("請按下方「加入新手機」", color = C.sub, size = 18.sp)
-        }
-        s.peers.forEach { p ->
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(painterResource(R.drawable.ic_phone), null, tint = C.cream, modifier = Modifier.size(26.dp))
-                Spacer(Modifier.width(8.dp))
-                BigText(p.name, modifier = Modifier.weight(1f), maxLines = 1)
-                val st = when {
-                    !s.syncOn -> "—"
-                    p.online -> "已連線"
-                    else -> "離線"
+fun MainScreen(s: UiState, a: Actions) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(bgBrush)
+            .safeDrawingPadding()
+            .padding(horizontal = 18.dp, vertical = 14.dp),
+    ) {
+        Header(APP_NAME, s.version)
+        // 中間可捲動（畫面調很大時），最下面的按鈕永遠看得到
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
+            Spacer(Modifier.height(14.dp))
+            s.message?.let { m ->
+                Box(
+                    Modifier.fillMaxWidth().padding(bottom = 12.dp).clip(RoundedCornerShape(14.dp))
+                        .background(C.card).border(1.5.dp, C.gold, RoundedCornerShape(14.dp)).padding(12.dp),
+                ) { BigText(m, size = 17.sp, center = true, modifier = Modifier.fillMaxWidth(), maxLines = 5) }
+            }
+            StatusRing(s)
+            Spacer(Modifier.height(16.dp))
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(C.card)
+                    .border(1.dp, C.line, RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(painterResource(R.drawable.ic_folder), null, tint = C.gold, modifier = Modifier.size(24.dp))
+                Spacer(Modifier.width(10.dp))
+                BigText(s.folder, size = 18.sp, maxLines = 1, modifier = Modifier.weight(1f))
+            }
+            Text("已配對的裝置", color = C.sub, fontSize = 15.sp, modifier = Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 6.dp))
+            if (s.peers.isEmpty()) {
+                Chip(Modifier.fillMaxWidth()) { BigText("還沒有配對的裝置，請按下方「加入裝置」", color = C.sub, size = 15.sp, center = true, modifier = Modifier.fillMaxWidth()) }
+            }
+            s.peers.chunked(2).forEach { pair ->
+                Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    pair.forEach { p ->
+                        Chip(Modifier.weight(1f)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(10.dp).clip(RoundedCornerShape(5.dp)).background(if (s.syncOn && p.online) C.green else C.dim))
+                                Spacer(Modifier.width(6.dp))
+                                Text(p.name, color = C.cream, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
                 }
-                Text(st, color = if (s.syncOn && p.online) C.green else C.dim, fontSize = 19.sp)
             }
         }
-    }
-
-    StatusCard(s)
-
-    Spacer(Modifier.height(6.dp))
-    when (s.phase) {
-        Phase.SYNCING -> GoldButton("暫停", filled = false, onClick = a.togglePause)
-        Phase.PAUSED -> GoldButton("繼續同步", onClick = a.togglePause)
-        Phase.OFF -> GoldButton("開啟同步") { a.setOn(true) }
-        else -> GoldButton("立即同步", onClick = a.syncNow)
-    }
-    Text(
-        "＋ 加入新手機（掃 QR Code）", color = C.gold, fontSize = 20.sp, textAlign = TextAlign.Center,
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = a.openPair).padding(vertical = 16.dp),
-    )
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        HalfButton(if (s.trash.isEmpty()) "回收區" else "回收區（${s.trash.size}）", onClick = a.openTrash)
-        HalfButton("設定", onClick = a.openSettings)
-    }
-    if (s.syncOn) {
-        Spacer(Modifier.height(12.dp))
-        GoldButton("關閉同步", filled = false, color = C.red) { a.setOn(false) }
+        Spacer(Modifier.height(10.dp))
+        when (s.phase) {
+            Phase.SYNCING -> GoldButton("暫停", filled = false, onClick = a.togglePause)
+            Phase.PAUSED -> GoldButton("繼續同步", onClick = a.togglePause)
+            Phase.OFF -> GoldButton("開啟同步") { a.setOn(true) }
+            else -> GoldButton("立即同步", onClick = a.syncNow)
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.fillMaxWidth()) {
+            NavItem(painterResource(R.drawable.ic_qr), "加入裝置", C.gold, onClick = a.openPair)
+            NavItem(rememberVectorPainter(Icons.Default.Delete), "回收區", C.gold, badge = s.trash.size, onClick = a.openTrash)
+            NavItem(rememberVectorPainter(Icons.Default.Settings), "設定", C.gold, onClick = a.openSettings)
+            if (s.syncOn) NavItem(painterResource(R.drawable.ic_power), "關閉同步", C.red) { a.setOn(false) }
+            else NavItem(painterResource(R.drawable.ic_power), "開啟同步", C.green) { a.setOn(true) }
+        }
     }
 }
 
 @Composable
-private fun StatusCard(s: UiState) {
-    val t = s.transfer
-    Card {
-        if (s.phase == Phase.SYNCING && t != null) {
-            BigText(
-                if (t.dir == Dir.SEND) "→ 正在傳給：${t.peerName}" else "← 正在接收：來自 ${t.peerName}",
-                color = C.gold, size = 20.sp, center = true, modifier = Modifier.fillMaxWidth(), maxLines = 2,
-            )
-            BigText(t.file, center = true, modifier = Modifier.fillMaxWidth().padding(top = 10.dp), maxLines = 2)
-            Box(Modifier.fillMaxWidth().padding(top = 12.dp).height(18.dp).clip(RoundedCornerShape(9.dp)).background(C.deep)) {
-                Box(Modifier.fillMaxWidth(t.percent / 100f).height(18.dp).clip(RoundedCornerShape(9.dp)).background(C.gold))
+private fun Chip(modifier: Modifier, content: @Composable () -> Unit) {
+    Box(
+        modifier.clip(RoundedCornerShape(12.dp)).background(C.card).border(1.dp, C.line, RoundedCornerShape(12.dp))
+            .padding(horizontal = 8.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) { content() }
+}
+
+@Composable
+private fun RowScope.NavItem(icon: Painter, label: String, color: Color, badge: Int = 0, onClick: () -> Unit) {
+    Column(
+        Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box {
+            Icon(icon, null, tint = color, modifier = Modifier.size(30.dp))
+            if (badge > 0) {
+                Box(
+                    Modifier.align(Alignment.TopEnd).offset(x = 10.dp, y = (-4).dp).size(20.dp).clip(RoundedCornerShape(10.dp)).background(C.red),
+                    contentAlignment = Alignment.Center,
+                ) { Text(if (badge > 99) "99" else "$badge", color = C.navy, fontSize = 11.sp, fontWeight = FontWeight.Medium) }
             }
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                Text("${t.percent}%", color = C.cream, fontSize = 21.sp, modifier = Modifier.weight(1f))
+        }
+        Text(label, color = color, fontSize = 15.sp, modifier = Modifier.padding(top = 4.dp), maxLines = 1)
+    }
+}
+
+/** 中間的大圓環：平常顯示狀態，傳檔時變成進度環 */
+@Composable
+private fun StatusRing(s: UiState) {
+    val t = s.transfer
+    val syncing = s.phase == Phase.SYNCING && t != null
+    val color = when (s.phase) {
+        Phase.IDLE -> C.green
+        Phase.SYNCING -> C.gold
+        Phase.NO_FOLDER -> C.red
+        else -> C.amber
+    }
+    Box(Modifier.size(184.dp), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val stroke = 8.dp.toPx()
+            val r = size.minDimension / 2 - stroke / 2
+            drawCircle(C.ring, radius = r)
+            drawCircle(if (syncing) C.deep else color, radius = r, style = Stroke(stroke))
+            if (syncing && t != null) {
+                drawArc(
+                    C.gold, -90f, 360f * t.percent / 100f, useCenter = false,
+                    topLeft = Offset(stroke / 2, stroke / 2), size = Size(size.width - stroke, size.height - stroke),
+                    style = Stroke(stroke, cap = StrokeCap.Round),
+                )
+            }
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            if (syncing && t != null) {
+                Text("${t.percent}%", color = C.gold, fontSize = 40.sp, fontWeight = FontWeight.Medium)
                 val left = t.secondsLeft()
                 Text(
                     when {
@@ -277,52 +360,48 @@ private fun StatusCard(s: UiState) {
                         left < 60 -> "還要約 $left 秒"
                         else -> "還要約 ${(left + 30) / 60} 分鐘"
                     },
-                    color = C.sub, fontSize = 19.sp,
+                    color = C.sub, fontSize = 14.sp,
                 )
+            } else {
+                val (icon, title, sub) = when (s.phase) {
+                    Phase.OFF -> Triple(painterResource(R.drawable.ic_pause), "同步已關閉", "不會收發檔案")
+                    Phase.PAUSED -> Triple(painterResource(R.drawable.ic_pause), "已暫停", "按「繼續同步」")
+                    Phase.SCANNING -> Triple(rememberVectorPainter(Icons.Default.Refresh), "整理檔案中…", "第一次比較久")
+                    Phase.NO_FOLDER -> Triple(rememberVectorPainter(Icons.Default.Warning), "沒有存取權限", "請先完成授權")
+                    Phase.NO_PEER -> Triple(rememberVectorPainter(Icons.Default.Search), "等待其他裝置", "對方也要打開$APP_NAME")
+                    else -> Triple(rememberVectorPainter(Icons.Default.Check), "全部同步完成", "${timeText(s.lastSync)}・${fmtNum(s.fileCount)} 個檔案")
+                }
+                Icon(icon, null, tint = color, modifier = Modifier.size(44.dp))
+                Text(title, color = color, fontSize = 19.sp, modifier = Modifier.padding(top = 4.dp))
+                Text(sub, color = C.sub, fontSize = 13.sp, modifier = Modifier.padding(top = 2.dp), maxLines = 1)
             }
-            if (t.count > 1) BigText("第 ${t.index} 個，共 ${t.count} 個檔案", color = C.sub, size = 18.sp, center = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
-            return@Card
         }
-        if (s.phase == Phase.OFF) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                Icon(painterResource(R.drawable.ic_pause), null, tint = C.amber, modifier = Modifier.size(28.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("同步已關閉", color = C.amber, fontSize = 24.sp)
-            }
-            BigText("不會收發檔案，也不耗電", color = C.sub, size = 18.sp, center = true, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
-            return@Card
-        }
-        val (icon, color, title, sub) = when (s.phase) {
-            Phase.NO_FOLDER -> Quad(false, C.red, "還沒允許存取檔案", "請到「設定」完成授權")
-            Phase.PAUSED -> Quad(false, C.amber, "已暫停同步", "按「繼續同步」恢復")
-            Phase.SCANNING -> Quad(false, C.amber, "正在整理檔案…", "第一次會比較久，請稍候")
-            Phase.NO_PEER -> Quad(false, C.amber, "等待其他手機連線", "另一支手機也要打開「手機同步」，並連同一個 Wi-Fi 或熱點")
-            else -> Quad(true, C.green, "全部同步完成", "最後同步 ${timeText(s.lastSync)}　共 ${fmtNum(s.fileCount)} 個檔案")
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-            Icon(if (icon) Icons.Default.CheckCircle else Icons.Default.Warning, null, tint = color, modifier = Modifier.size(28.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(title, color = color, fontSize = 24.sp)
-        }
-        BigText(sub, color = C.sub, size = 18.sp, center = true, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
+    }
+    if (syncing && t != null) {
+        BigText(
+            if (t.dir == Dir.SEND) "→ 正在傳給：${t.peerName}" else "← 正在接收：來自 ${t.peerName}",
+            color = C.gold, size = 16.sp, center = true, modifier = Modifier.fillMaxWidth().padding(top = 10.dp), maxLines = 1,
+        )
+        BigText(t.file, size = 18.sp, center = true, modifier = Modifier.fillMaxWidth().padding(top = 4.dp), maxLines = 1)
+        if (t.count > 1) BigText("第 ${t.index} 個，共 ${t.count} 個", color = C.sub, size = 14.sp, center = true, modifier = Modifier.fillMaxWidth().padding(top = 2.dp))
+    } else if (s.phase == Phase.NO_PEER) {
+        BigText("兩邊要連同一個 Wi-Fi 或熱點", color = C.sub, size = 15.sp, center = true, modifier = Modifier.fillMaxWidth().padding(top = 10.dp))
     }
 }
-
-private data class Quad(val a: Boolean, val b: Color, val c: String, val d: String)
 
 // ================= 加入新手機（QR Code） =================
 
 @Composable
-fun PairScreen(s: UiState, qr: Bitmap?, onScan: () -> Unit, onBack: () -> Unit) = Page("加入新手機", s.version) {
+fun PairScreen(s: UiState, qr: Bitmap?, onScan: () -> Unit, onBack: () -> Unit) = Page("加入裝置", s.version) {
     s.message?.let { m ->
         Card(Modifier.border(2.dp, C.gold, RoundedCornerShape(16.dp))) { BigText(m, size = 20.sp, center = true, modifier = Modifier.fillMaxWidth(), maxLines = 5) }
     }
     Card {
-        BigText("在另一支手機打開「手機同步」→「加入新手機」→ 按「掃描」，掃下面這個圖", size = 20.sp, center = true, modifier = Modifier.fillMaxWidth(), maxLines = 5)
+        BigText("在另一支手機打開「$APP_NAME」→「加入裝置」→ 按「掃描」，掃下面這個圖", size = 20.sp, center = true, modifier = Modifier.fillMaxWidth(), maxLines = 5)
     }
     if (qr != null) {
         Box(Modifier.padding(vertical = 8.dp).clip(RoundedCornerShape(16.dp)).background(Color.White).padding(14.dp)) {
-            Image(qr.asImageBitmap(), "配對用 QR Code", Modifier.size(250.dp), filterQuality = FilterQuality.None)
+            Image(qr.asImageBitmap(), "配對用 QR Code", Modifier.size(230.dp), filterQuality = FilterQuality.None)
         }
     }
     BigText("這支手機：${s.deviceName}", size = 20.sp, center = true, modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 16.dp))
@@ -339,11 +418,21 @@ class SettingsActions(
     val setPropagate: (Boolean) -> Unit = {},
     val removePeers: (Set<String>) -> Unit = {},
     val addShortcut: () -> Unit = {},
+    val setZoom: (Float) -> Unit = {},
     val back: () -> Unit = {},
 )
 
 @Composable
-fun SettingsScreen(s: UiState, a: SettingsActions) = Page("設定", s.version) {
+fun SettingsScreen(s: UiState, zoom: Float, a: SettingsActions) = Page("設定", s.version) {
+    Card {
+        Label("畫面大小")
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            GoldButton("－", Modifier.width(58.dp), filled = false, size = 24.sp) { a.setZoom(zoom - 0.1f) }
+            Text("${(zoom * 100).roundToInt()}%", color = C.cream, fontSize = 22.sp, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
+            GoldButton("＋", Modifier.width(58.dp), filled = false, size = 24.sp) { a.setZoom(zoom + 0.1f) }
+            GoldButton("預設", Modifier.width(84.dp), filled = false, size = 18.sp) { a.setZoom(1f) }
+        }
+    }
     Card {
         Label("這支手機的名稱")
         NameField(s.deviceName, a.rename)
@@ -422,8 +511,8 @@ private fun PeerManager(s: UiState, remove: (Set<String>) -> Unit) {
     var confirm by remember { mutableStateOf(false) }
     var hint by remember { mutableStateOf(false) }
     Card {
-        Label("已配對的手機")
-        if (s.peers.isEmpty()) BigText("還沒有配對的手機", modifier = Modifier.padding(top = 6.dp))
+        Label("已配對的裝置")
+        if (s.peers.isEmpty()) BigText("還沒有配對的裝置", modifier = Modifier.padding(top = 6.dp))
         s.peers.forEach { p ->
             CheckRow(p.id in checked, { checked = if (p.id in checked) checked - p.id else checked + p.id; hint = false }) {
                 BigText(p.name, modifier = Modifier.weight(1f), maxLines = 1)
@@ -432,13 +521,13 @@ private fun PeerManager(s: UiState, remove: (Set<String>) -> Unit) {
         }
         if (s.peers.isNotEmpty()) {
             Spacer(Modifier.height(10.dp))
-            GoldButton("移除勾選的手機", filled = false, color = C.red) { if (checked.isEmpty()) hint = true else confirm = true }
-            if (hint) BigText("請先勾選要移除的手機", color = C.amber, size = 18.sp, center = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+            GoldButton("移除勾選的裝置", filled = false, color = C.red) { if (checked.isEmpty()) hint = true else confirm = true }
+            if (hint) BigText("請先勾選要移除的裝置", color = C.amber, size = 18.sp, center = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
         }
     }
     if (confirm) {
         val names = s.peers.filter { it.id in checked }.joinToString("、") { it.name }
-        ConfirmDialog("移除手機", "確定要移除「$names」嗎？移除後就不會再跟它同步，檔案不會被刪掉。", "移除", {
+        ConfirmDialog("移除裝置", "確定要移除「$names」嗎？移除後就不會再跟它同步，檔案不會被刪掉。", "移除", {
             remove(checked); checked = emptySet()
         }) { confirm = false }
     }
@@ -512,35 +601,42 @@ fun SetupScreen(
     askStorage: () -> Unit,
     askNotify: () -> Unit,
     done: () -> Unit,
-) = Page("第一次使用", version) {
+) {
     var warn by remember { mutableStateOf(false) }
-    BigText("請先完成下面的設定", size = 20.sp, center = true, modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp))
-    val n = 2
-    Step(1, "允許存取檔案", "才能讀寫同步資料夾（一定要）", st.storage, askStorage)
-    if (st.needNotify) Step(n, "允許通知", "傳檔時通知列會顯示進度", st.notify, askNotify)
-    Spacer(Modifier.height(6.dp))
-    GoldButton("開始使用") { if (st.storage) done() else warn = true }
-    if (warn && !st.storage) BigText("第 1 項「允許存取檔案」一定要完成", color = C.red, size = 19.sp, center = true, modifier = Modifier.fillMaxWidth().padding(top = 10.dp))
+    Column(
+        Modifier.fillMaxSize().background(bgBrush).safeDrawingPadding().padding(horizontal = 18.dp, vertical = 20.dp),
+    ) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(painterResource(R.drawable.ic_dove), null, tint = C.gold, modifier = Modifier.size(76.dp))
+            Text(APP_NAME, color = C.gold, fontSize = 32.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 2.dp))
+            Text("作者：ArchieKUO　v$version", color = C.gold, fontSize = 14.sp, fontStyle = FontStyle.Italic)
+            BigText("把檔案放進同步區\n家人的手機、電腦都收得到", color = C.sub, size = 17.sp, center = true, modifier = Modifier.fillMaxWidth().padding(top = 14.dp))
+            BigText("開始前，請先完成${if (st.needNotify) "兩" else "一"}項設定", color = C.sub, size = 15.sp, center = true, modifier = Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 10.dp))
+            Step(1, "允許存取檔案", "才能讀寫同步區（一定要）", st.storage, askStorage)
+            if (st.needNotify) Step(2, "允許通知", "傳檔時顯示進度", st.notify, askNotify)
+        }
+        if (warn && !st.storage) BigText("第 1 項「允許存取檔案」一定要完成", color = C.red, size = 17.sp, center = true, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp))
+        GoldButton("開始使用", color = if (st.storage) C.gold else C.off) { if (st.storage) done() else warn = true }
+        if (st.storage) BigText("按下後會問你要不要在桌面放「同步區」圖示", color = C.sub, size = 13.sp, center = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+    }
 }
 
 @Composable
 private fun Step(n: Int, title: String, desc: String, ok: Boolean, ask: () -> Unit) {
     Card {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(36.dp).clip(RoundedCornerShape(18.dp)).background(if (ok) C.green else C.gold), contentAlignment = Alignment.Center) {
-                Text("$n", color = C.navy, fontSize = 20.sp, fontWeight = FontWeight.Medium)
+            Box(Modifier.size(32.dp).clip(RoundedCornerShape(16.dp)).background(if (ok) C.green else C.gold), contentAlignment = Alignment.Center) {
+                Text("$n", color = C.navy, fontSize = 17.sp, fontWeight = FontWeight.Medium)
             }
-            Spacer(Modifier.width(12.dp))
-            BigText(title, modifier = Modifier.weight(1f))
+            Spacer(Modifier.width(10.dp))
+            BigText(title, size = 19.sp, modifier = Modifier.weight(1f))
+            if (ok) Icon(Icons.Default.CheckCircle, null, tint = C.green, modifier = Modifier.size(26.dp))
         }
-        BigText(desc, color = C.sub, size = 18.sp, modifier = Modifier.padding(top = 6.dp, bottom = 12.dp))
-        if (ok) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.CheckCircle, null, tint = C.green, modifier = Modifier.size(26.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("已完成", color = C.green, fontSize = 21.sp)
-            }
-        } else GoldButton("去設定", filled = false, onClick = ask)
+        BigText(if (ok) "已完成" else desc, color = if (ok) C.green else C.sub, size = 15.sp, modifier = Modifier.padding(start = 42.dp, top = 4.dp))
+        if (!ok) {
+            Spacer(Modifier.height(10.dp))
+            GoldButton("去設定", filled = false, size = 18.sp, onClick = ask)
+        }
     }
 }
 

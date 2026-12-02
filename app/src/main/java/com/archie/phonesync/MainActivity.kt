@@ -15,7 +15,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,13 +36,14 @@ class MainActivity : ComponentActivity() {
 
     private val screen = mutableStateOf(Screen.MAIN)
     private val pairOpen = mutableStateOf(0)
+    private val zoom = mutableStateOf(1f)
     private val tick = mutableStateOf(0)
     private var pendingFolder by mutableStateOf<File?>(null)
 
     private val scan = registerForActivityResult(ScanContract()) { r ->
         val text = r.contents ?: return@registerForActivityResult
         val name = Engine.pairWith(text)
-        if (name == null) Engine.showMessage("這不是「手機同步」的 QR Code，請再掃一次")
+        if (name == null) Engine.showMessage("這不是「飛鴿傳書」的 QR Code，請再掃一次")
         else screen.value = Screen.MAIN
     }
 
@@ -60,7 +64,11 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null && screen.value == Screen.MAIN) Engine.start()
         if (intent?.getBooleanExtra(EXTRA_FILES, false) == true && screen.value == Screen.MAIN) screen.value = Screen.FILES
 
+        zoom.value = Engine.store.zoom
         setContent {
+            // 畫面大小只看 App 自己的設定，不跟著手機的系統字型大小（避免字擠出畫面）
+            val base = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(base.density * zoom.value, 1f)) {
             SyncTheme {
                 val s by Engine.ui.collectAsState()
                 @Suppress("UNUSED_VARIABLE") val t = tick.value
@@ -94,7 +102,7 @@ class MainActivity : ComponentActivity() {
                     )
                     Screen.PAIR -> PairScreen(s, qr, onScan = ::startScan, onBack = { screen.value = Screen.MAIN })
                     Screen.SETTINGS -> SettingsScreen(
-                        s,
+                        s, zoom.value,
                         SettingsActions(
                             rename = Engine::rename,
                             pickFolder = { pickFolder.launch(null) },
@@ -102,6 +110,11 @@ class MainActivity : ComponentActivity() {
                             removePeers = Engine::removePeers,
                             addShortcut = {
                                 if (!FolderOpener.pinShortcut(this)) Engine.showMessage("這支手機的桌面不支援加圖示")
+                            },
+                            setZoom = { z ->
+                                val v = (Math.round(z.coerceIn(0.8f, 1.4f) * 10) / 10f)
+                                zoom.value = v
+                                Engine.store.zoom = v
                             },
                             back = { screen.value = Screen.MAIN },
                         ),
@@ -125,6 +138,7 @@ class MainActivity : ComponentActivity() {
                 pendingFolder?.let { f ->
                     FolderConfirm(Store.displayPath(f), onOk = { Engine.changeFolder(f) }, onDismiss = { pendingFolder = null })
                 }
+            }
             }
         }
     }

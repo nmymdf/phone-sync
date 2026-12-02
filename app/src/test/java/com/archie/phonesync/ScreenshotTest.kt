@@ -37,7 +37,7 @@ class ScreenshotTest {
         Peer("b", "舊手機 A52", "192.168.1.9", 0),
     )
     private val base = UiState(
-        version = "0.2", folder = "內部儲存/同步區", peers = peers, phase = Phase.IDLE,
+        version = "0.3", folder = "內部儲存/同步區", peers = peers, phase = Phase.IDLE,
         lastSync = now, fileCount = 1280, deviceName = "Galaxy S23 Ultra",
     )
     private val trash = listOf(
@@ -45,9 +45,11 @@ class ScreenshotTest {
         TrashItem("2", "文件/行程表.xlsx", now - 10 * 86400_000L, "被「太太的手機」的新版本取代", 30_000),
     )
 
+    @Config(qualifiers = "w384dp-h760dp-xxhdpi")
     @Test
     fun main() = shot("1_main") { MainScreen(base.copy(trash = trash), Actions()) }
 
+    @Config(qualifiers = "w384dp-h760dp-xxhdpi")
     @Test
     fun sending() = shot("2_sending") {
         MainScreen(
@@ -59,6 +61,7 @@ class ScreenshotTest {
         )
     }
 
+    @Config(qualifiers = "w384dp-h760dp-xxhdpi")
     @Test
     fun noPeer() = shot("3_no_peer") {
         MainScreen(base.copy(peers = emptyList(), phase = Phase.NO_PEER, message = "找不到其他手機。請確認兩支手機連在同一個 Wi-Fi 或熱點，而且都有打開「手機同步」。"), Actions())
@@ -68,16 +71,18 @@ class ScreenshotTest {
     fun pair() = shot("4_pair") { PairScreen(base, qrBitmap("ARCHIESYNC1|abcdefghijklmnopqrstuvwxyz012345|1234|Galaxy S23 Ultra"), {}, {}) }
 
     @Test
-    fun settings() = shot("5_settings") { SettingsScreen(base, SettingsActions()) }
+    fun settings() = shot("5_settings") { SettingsScreen(base, 1f, SettingsActions()) }
 
     @Test
     fun trashScreen() = shot("6_trash") { TrashScreen(base.copy(trash = trash), { 28 }, {}, {}, {}) }
 
+    @Config(qualifiers = "w384dp-h760dp-xxhdpi")
     @Test
     fun setup() = shot("7_setup") {
-        SetupScreen("0.2", SetupState(storage = true, notify = false, needNotify = true), {}, {}, {})
+        SetupScreen("0.3", SetupState(storage = true, notify = false, needNotify = true), {}, {}, {})
     }
 
+    @Config(qualifiers = "w384dp-h760dp-xxhdpi")
     @Test
     fun off() = shot("8_off") { MainScreen(base.copy(phase = Phase.OFF, syncOn = false), Actions()) }
 

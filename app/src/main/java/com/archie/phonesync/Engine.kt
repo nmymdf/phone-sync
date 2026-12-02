@@ -456,7 +456,7 @@ object Engine {
                     changedFrom.isNotEmpty() -> notifyPeers(exclude = changedFrom)
                 }
                 if (isManual && online.isEmpty()) {
-                    showMessage("找不到其他手機。請在另一支手機也打開「手機同步」，並連同一個 Wi-Fi 或熱點。")
+                    showMessage("找不到其他裝置。請在另一邊也打開「飛鴿傳書」，並連同一個 Wi-Fi 或熱點。")
                 }
                 if (localChanged) Log.i(TAG, "local changed")
                 if (targets.isNotEmpty() && allOk) store.lastSync = System.currentTimeMillis()

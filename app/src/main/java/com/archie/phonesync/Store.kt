@@ -36,6 +36,11 @@ class Store(private val ctx: Context) {
         get() = sp.getBoolean("propDel", false)
         set(v) = sp.edit().putBoolean("propDel", v).apply()
 
+    /** App 內的畫面大小（不跟著手機系統字型大小變） */
+    var zoom: Float
+        get() = sp.getFloat("zoom", 1f)
+        set(v) = sp.edit().putFloat("zoom", v).apply()
+
     var lastSync: Long
         get() = sp.getLong("lastSync", 0)
         set(v) = sp.edit().putLong("lastSync", v).apply()

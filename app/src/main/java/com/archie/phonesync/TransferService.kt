@@ -76,7 +76,7 @@ class TransferService : Service() {
         )
         val b = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_sync)
-            .setContentTitle("手機同步")
+            .setContentTitle("飛鴿傳書")
             .setContentText(s.notifText())
             .setContentIntent(open)
             .setOngoing(true)
