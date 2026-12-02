@@ -406,7 +406,7 @@ private fun StatusRing(s: UiState) {
                     Phase.PAUSED -> Triple(painterResource(R.drawable.ic_pause), "已暫停", "按「繼續同步」")
                     Phase.SCANNING -> Triple(rememberVectorPainter(Icons.Default.Refresh), "整理檔案中…", "第一次比較久")
                     Phase.NO_FOLDER -> Triple(rememberVectorPainter(Icons.Default.Warning), "沒有存取權限", "請先完成授權")
-                    Phase.NO_PEER -> Triple(rememberVectorPainter(Icons.Default.Search), "等待其他裝置", "對方也要打開$APP_NAME")
+                    Phase.NO_PEER -> Triple(rememberVectorPainter(Icons.Default.Search), "等待其他裝置", "請對方也打開")
                     else -> Triple(rememberVectorPainter(Icons.Default.Check), "全部同步完成", "最後同步 ${timeText(s.lastSync)}")
                 }
                 Icon(icon, null, tint = color, modifier = Modifier.size(44.dp))
