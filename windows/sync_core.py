@@ -898,6 +898,51 @@ class Engine:
         self.trash = [it for it in self.trash if it["id"] not in ids]
         self._save_trash()
 
+    # ---------------- 加入檔案（拖曳或選擇） ----------------
+    @staticmethod
+    def _unique(path):
+        if not os.path.exists(path):
+            return path
+        base, ext = os.path.splitext(path)
+        if os.path.isdir(path):
+            base, ext = path, ""
+        i = 2
+        while os.path.exists("%s (%d)%s" % (base, i, ext)):
+            i += 1
+        return "%s (%d)%s" % (base, i, ext)
+
+    def import_paths(self, paths):
+        """把檔案或資料夾複製進同步區（同名自動改名，不覆蓋），完成後自動同步"""
+        paths = [p for p in paths if p and os.path.exists(p)]
+        if not paths:
+            return
+        root = os.path.abspath(self.sync_dir)
+        self.show("正在加入 %d 個項目…" % len(paths))
+
+        def go():
+            n = 0
+            os.makedirs(root, exist_ok=True)
+            for src in paths:
+                try:
+                    src = os.path.abspath(src)
+                    if os.path.normcase(src).startswith(os.path.normcase(root) + os.sep) or os.path.normcase(src) == os.path.normcase(root):
+                        continue        # 已經在同步區裡面
+                    dest = self._unique(os.path.join(root, os.path.basename(src.rstrip("\\/"))))
+                    if os.path.isdir(src):
+                        shutil.copytree(src, dest)
+                    else:
+                        shutil.copy2(src, dest)
+                        os.utime(dest, None)       # 用現在的時間，才看得出是新加的
+                    n += 1
+                except Exception as e:
+                    print("import", src, e)
+            if not n:
+                self.show("沒有加入任何檔案"); return
+            self.show("已加入 %d 個項目，馬上同步" % n)
+            time.sleep(SETTLE_MS / 1000 + 0.6)
+            self.sync_now()
+        threading.Thread(target=go, daemon=True).start()
+
     # ---------------- 給畫面用的狀態 ----------------
     def state(self):
         t = now_ms()

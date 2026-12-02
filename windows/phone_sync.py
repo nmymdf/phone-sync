@@ -21,7 +21,7 @@ import sync_core as core
 import firewall
 import threading
 
-VERSION = "0.4"
+VERSION = "0.5"
 APP_NAME = "飛鴿傳書"
 LINE = "#2F4170"
 RING = "#1A2848"
@@ -88,7 +88,15 @@ def time_text(t):
     return d.strftime("%H:%M") if d.date() == datetime.now().date() else d.strftime("%m/%d %H:%M").lstrip("0")
 
 
-class App(ctk.CTk):
+try:   # 讓檔案可以從檔案總管拖進視窗
+    from tkinterdnd2 import TkinterDnD, DND_FILES
+    _DnD = TkinterDnD.DnDWrapper
+except Exception:
+    TkinterDnD = None
+    _DnD = object
+
+
+class App(ctk.CTk, _DnD):
     W = 600
 
     def __init__(self, engine):
@@ -111,6 +119,8 @@ class App(ctk.CTk):
         self.body = None
         self.sig = None
         self.fw = "checking"
+        self.drop_card = None
+        self.setup_dnd()
         self.show_main()
         self.after(500, self.tick)
         if not SMOKE:
@@ -123,6 +133,55 @@ class App(ctk.CTk):
         self.bind_all("<Control-MouseWheel>", lambda ev: self.set_zoom(self.zoom + (0.1 if ev.delta > 0 else -0.1)) or "break")
         self.last_w = 0
         self.bind("<Configure>", self.on_resize)
+
+    # ---------------- 拖曳加入 ----------------
+    def setup_dnd(self):
+        self.dnd_ok = False
+        if TkinterDnD is None:
+            return
+        try:
+            self.TkdndVersion = TkinterDnD._require(self)
+            self.drop_target_register(DND_FILES)
+            self.dnd_bind("<<DropEnter>>", self.on_drag_enter)
+            self.dnd_bind("<<DropPosition>>", lambda ev: ev.action)
+            self.dnd_bind("<<DropLeave>>", self.on_drag_leave)
+            self.dnd_bind("<<Drop>>", self.on_drop)
+            self.dnd_ok = True
+        except Exception as ex:
+            print("dnd:", ex)
+
+    def highlight(self, on):
+        try:
+            if self.drop_card is not None and self.drop_card[0].winfo_exists():
+                card, hint = self.drop_card
+                card.configure(fg_color="#26365F" if on else CARD, border_color=GOLD_HOVER if on else GOLD, border_width=3 if on else 2)
+                hint.configure(text="放開就加入同步區" if on else self.drop_hint_text(), text_color=GOLD if on else SUB)
+        except Exception:
+            pass
+
+    def drop_hint_text(self):
+        return "把檔案或資料夾拖到這裡" if self.dnd_ok else "按「選擇檔案」加入"
+
+    def on_drag_enter(self, ev):
+        self.highlight(True)
+        return ev.action if ev is not None else None
+
+    def on_drag_leave(self, ev):
+        self.highlight(False)
+        return ev.action if ev is not None else None
+
+    def on_drop(self, ev):
+        self.highlight(False)
+        paths = list(self.tk.splitlist(ev.data))
+        if self.page != "main":
+            self.show_main()
+        self.e.import_paths(paths)
+        return ev.action
+
+    def pick_files(self):
+        fs = filedialog.askopenfilenames(title="選擇要加入同步區的檔案")
+        if fs:
+            self.e.import_paths(list(fs))
 
     # ---------------- 防火牆 ----------------
     def check_firewall(self, then=None):
@@ -306,15 +365,26 @@ class App(ctk.CTk):
 
         self.ring(p, st)
 
-        # 同步資料夾
-        c = self.card(p)
-        row = ctk.CTkFrame(c, fg_color=CARD)
+        # 同步區卡片：拖曳加入、選擇檔案、打開同步區
+        card = ctk.CTkFrame(p, fg_color=CARD, corner_radius=16, border_width=2, border_color=GOLD)
+        card.pack(fill="x", pady=(0, 12))
+        inner = ctk.CTkFrame(card, fg_color="transparent")
+        inner.pack(fill="x", padx=16, pady=12)
+        row = ctk.CTkFrame(inner, fg_color="transparent")
         row.pack(fill="x")
-        ctk.CTkLabel(row, text="同步資料夾　", font=F(16), text_color=SUB).pack(side="left")
-        ctk.CTkLabel(row, text=self.e.sync_dir, font=F(19), text_color=CREAM, anchor="w").pack(side="left", fill="x", expand=True)
-        ctk.CTkButton(row, text="打開", command=lambda: open_in_explorer(self.e.sync_dir), width=76, height=38, font=F(17),
-                      fg_color="transparent", border_width=2, border_color=GOLD, text_color=GOLD, hover_color=DEEP,
-                      corner_radius=10).pack(side="right")
+        ctk.CTkLabel(row, text="同步區　", font=F(18), text_color=CREAM).pack(side="left")
+        ctk.CTkLabel(row, text=self.e.sync_dir, font=F(16), text_color=SUB, anchor="w").pack(side="left", fill="x", expand=True)
+        ctk.CTkLabel(row, text="%s 個檔案" % format(st["fileCount"], ","), font=F(14), text_color=SUB).pack(side="right")
+        hint = ctk.CTkLabel(inner, text=self.drop_hint_text(), font=F(16), text_color=SUB)
+        hint.pack(fill="x", pady=(10, 10))
+        btns = ctk.CTkFrame(inner, fg_color="transparent")
+        btns.pack(fill="x")
+        btns.columnconfigure((0, 1), weight=1, uniform="d")
+        for k, (t, cmd) in enumerate([("＋ 選擇檔案", self.pick_files), ("打開同步區", lambda: open_in_explorer(self.e.sync_dir))]):
+            ctk.CTkButton(btns, text=t, command=cmd, height=44, corner_radius=10, font=F(17), fg_color="transparent",
+                          border_width=2, border_color=GOLD, text_color=GOLD, hover_color=DEEP).grid(
+                row=0, column=k, sticky="ew", padx=(0, 4) if k == 0 else (4, 0))
+        self.drop_card = (card, hint)
 
         # 已配對的裝置（小卡片，兩個一排）
         ctk.CTkLabel(p, text="已配對的裝置", font=F(15), text_color=SUB, anchor="w").pack(fill="x", pady=(2, 6))
@@ -682,6 +752,7 @@ def smoke():
         cur.clear(); cur.update(s)
         app.fw = "ok"
         app.show_main(); grab(n)
+    app.on_drag_enter(None); grab("10_drag"); app.on_drag_leave(None)
     app.fw = "missing"; cur.clear(); cur.update(states["1_main"]); app.show_main(); grab("9_firewall")
     app.fw = "ok"
     cur.clear(); cur.update(phase="idle", transfer=None, on=True)

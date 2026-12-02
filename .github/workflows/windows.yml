@@ -22,7 +22,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - run: pip install customtkinter qrcode pillow pyinstaller
+      - run: pip install customtkinter qrcode pillow pyinstaller tkinterdnd2
 
       - name: Set screen size
         continue-on-error: true
@@ -40,7 +40,7 @@ jobs:
         shell: bash
         run: |
           VER=$(grep -oP '^VERSION = "\K[^"]+' phone_sync.py)
-          pyinstaller --onefile --windowed --collect-data customtkinter --icon icon.ico --add-data "icon.ico;." --add-data "dove.png;." --name "PhoneSync_v${VER}" phone_sync.py
+          pyinstaller --onefile --windowed --collect-data customtkinter --collect-all tkinterdnd2 --icon icon.ico --add-data "icon.ico;." --add-data "dove.png;." --name "PhoneSync_v${VER}" phone_sync.py
           ls dist
 
       - name: 放到 exe 分支
