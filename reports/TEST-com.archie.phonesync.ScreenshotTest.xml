@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.archie.phonesync.ScreenshotTest" tests="9" skipped="0" failures="0" errors="0" timestamp="2026-12-05T12:47:03" hostname="runnervm5g69j" time="10.491">
+  <properties/>
+  <testcase name="noPeer" classname="com.archie.phonesync.ScreenshotTest" time="7.983"/>
+  <testcase name="off" classname="com.archie.phonesync.ScreenshotTest" time="0.381"/>
+  <testcase name="main" classname="com.archie.phonesync.ScreenshotTest" time="0.276"/>
+  <testcase name="pair" classname="com.archie.phonesync.ScreenshotTest" time="0.545"/>
+  <testcase name="files" classname="com.archie.phonesync.ScreenshotTest" time="0.259"/>
+  <testcase name="setup" classname="com.archie.phonesync.ScreenshotTest" time="0.206"/>
+  <testcase name="trashScreen" classname="com.archie.phonesync.ScreenshotTest" time="0.3"/>
+  <testcase name="settings" classname="com.archie.phonesync.ScreenshotTest" time="0.3"/>
+  <testcase name="sending" classname="com.archie.phonesync.ScreenshotTest" time="0.241"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>
