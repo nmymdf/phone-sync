@@ -64,6 +64,13 @@ class MainActivity : ComponentActivity() {
         Engine.init(this)
         val sp = getSharedPreferences("ui", MODE_PRIVATE)
         screen.value = if (sp.getBoolean("setupDone", false) && Engine.storageOk(this)) Screen.MAIN else Screen.SETUP
+        // 更新後第一次打開：大字告訴你新版已經生效
+        val ver = appVersion(this)
+        val lastVer = sp.getString("lastVersion", null)
+        if (lastVer != ver) {
+            sp.edit().putString("lastVersion", ver).apply()
+            if (lastVer != null || sp.getBoolean("setupDone", false)) Engine.showMessage("已更新到 v$ver")
+        }
         // 打開 App，同步就是開的（要關自己按「關閉同步」）
         if (savedInstanceState == null && screen.value == Screen.MAIN) Engine.start()
         if (intent?.getBooleanExtra(EXTRA_FILES, false) == true && screen.value == Screen.MAIN) screen.value = Screen.FILES

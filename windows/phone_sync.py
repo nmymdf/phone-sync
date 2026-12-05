@@ -21,7 +21,7 @@ import sync_core as core
 import firewall
 import threading
 
-VERSION = "0.7"
+VERSION = "0.8"
 APP_NAME = "飛鴿傳書"
 LINE = "#2F4170"
 RING = "#1A2848"
@@ -809,6 +809,12 @@ def main():
     if first or not e.settings.get("shortcutDone"):
         make_desktop_shortcut(e.sync_dir)
         e.settings["shortcutDone"] = True
+        e._save_settings()
+    # 更新後第一次打開：告訴你新版已經生效
+    if e.settings.get("lastVersion") != VERSION:
+        if not first:
+            e.show("已更新到 v" + VERSION)
+        e.settings["lastVersion"] = VERSION
         e._save_settings()
     e.start()      # 打開就開始同步
     App(e).mainloop()

@@ -764,6 +764,13 @@ object Engine {
                         showMessage("已配對：${h.optString("name", "手機")}")
                         beaconNow.trySend(Unit)
                     }
+                    "rekey" -> {
+                        // 同一組的成員換了新密碼（兩組合併）：我也跟著換
+                        val nk = h.optString("newkey")
+                        if (nk.length >= 16) store.adoptKey(nk, h.optLong("ks", System.currentTimeMillis()))
+                        Net.writeHeader(out, JSONObject().put("ok", true).put("name", store.deviceName))
+                        beaconNow.trySend(Unit)
+                    }
                     "notify" -> {
                         Net.writeHeader(out, JSONObject().put("ok", true))
                         if (!paused) {
@@ -882,10 +889,49 @@ object Engine {
         val id = j.optString("id")
         if (j.optString("t") != "b" || id.isEmpty() || id == store.deviceId || id in store.blocked) return
         val ts = j.optLong("ts")
-        if (j.optString("mac") != Crypto.hmac(store.groupKey, "b|$id|$ts")) return
+        val mac = j.optString("mac")
+        if (mac != Crypto.hmac(store.groupKey, "b|$id|$ts")) {
+            // 對方還在用我以前的密碼：比較誰的比較新，舊的那邊改用新的，整組合回一起
+            val oldKey = store.oldKeys.firstOrNull { mac == Crypto.hmac(it, "b|$id|$ts") } ?: return
+            mergeGroups(id, j.optString("name", "手機"), from.hostAddress, oldKey, j.optLong("ks"))
+            return
+        }
         val wasOnline = seePeer(id, j.optString("name", "手機"), from.hostAddress)
         // 第一次看到對方：直接回一個，讓對方也馬上知道我在哪（熱點時特別需要）
         if (!wasOnline && j.optInt("r") == 0) scope.launch { sendBeacon(listOf(from), reply = true) }
+    }
+
+    private val lastRekey = ConcurrentHashMap<String, Long>()
+
+    private fun mergeGroups(id: String, name: String, ip: String?, theirKey: String, theirSince: Long) {
+        val now = System.currentTimeMillis()
+        if (now - (lastRekey[id] ?: 0) < 30_000) return
+        lastRekey[id] = now
+        if (theirSince > store.keySince) {
+            // 對方那組比較新：我改用對方的密碼
+            store.adoptKey(theirKey, theirSince)
+            Log.i(TAG, "adopt newer key from $name")
+            beaconNow.trySend(Unit)
+            return
+        }
+        // 我這組比較新：請對方改用我的密碼
+        if (ip == null) return
+        scope.launch {
+            try {
+                val ts = System.currentTimeMillis()
+                val me = store.deviceId
+                val req = JSONObject().put("op", "rekey").put("id", me).put("ts", ts).put("p", "").put("off", 0)
+                    .put("name", store.deviceName).put("newkey", store.groupKey).put("ks", store.keySince)
+                    .put("mac", Net.sign(theirKey, "rekey", me, ts, "", 0))
+                Net.open(ip, req, connectMs = 3000, readMs = 8000).use { c ->
+                    if (c.header.optBoolean("ok")) {
+                        Log.i(TAG, "rekeyed $name"); beaconNow.trySend(Unit)
+                    }
+                }
+            } catch (e: Exception) {
+                Log.i(TAG, "rekey $name: $e")
+            }
+        }
     }
 
     private suspend fun beaconLoop() {
@@ -903,7 +949,7 @@ object Engine {
         val ts = System.currentTimeMillis()
         val id = store.deviceId
         val msg = JSONObject().put("t", "b").put("id", id).put("ts", ts).put("name", store.deviceName)
-            .put("r", if (reply) 1 else 0).put("mac", Crypto.hmac(store.groupKey, "b|$id|$ts"))
+            .put("r", if (reply) 1 else 0).put("ks", store.keySince).put("mac", Crypto.hmac(store.groupKey, "b|$id|$ts"))
             .toString().toByteArray(Charsets.UTF_8)
         DatagramSocket().use { s ->
             s.broadcast = true

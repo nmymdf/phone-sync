@@ -182,6 +182,8 @@ class Engine:
         s.setdefault("propDel", False)
         s.setdefault("blocked", [])
         s.setdefault("lastSync", 0)
+        s.setdefault("oldKeys", [])      # 以前用過的配對密碼（用來把舊成員拉回同一組）
+        s.setdefault("keySince", 0)      # 目前密碼開始使用的時間（合併時新的勝出）
         self.settings = s
         if changed:
             self._save_settings()
@@ -686,9 +688,15 @@ class Engine:
             elif op == "join":
                 nk = h.get("newkey", "")
                 if len(nk) >= 16:
-                    self.settings["key"] = nk; self._save_settings()
+                    self.adopt_key(nk, now_ms())
                 write_header(w, {"ok": True, "name": self.name})
                 self.show("已配對：%s" % h.get("name", "手機"))
+                self.beacon_now.set()
+            elif op == "rekey":
+                nk = h.get("newkey", "")
+                if len(nk) >= 16:
+                    self.adopt_key(nk, int(h.get("ks") or now_ms()))
+                write_header(w, {"ok": True, "name": self.name})
                 self.beacon_now.set()
             elif op == "notify":
                 write_header(w, {"ok": True})
@@ -788,16 +796,58 @@ class Engine:
                 except Exception:
                     pass
 
+    def adopt_key(self, nk, since):
+        cur = self.settings["key"]
+        if nk == cur:
+            return
+        olds = [k for k in [cur] + self.settings.get("oldKeys", []) if k != nk]
+        self.settings["oldKeys"] = list(dict.fromkeys(olds))[:6]
+        self.settings["key"] = nk
+        self.settings["keySince"] = int(since)
+        self._save_settings()
+
     def _handle_beacon(self, j, ip):
         pid = j.get("id", "")
         if j.get("t") != "b" or not pid or pid == self.dev_id or pid in self.settings["blocked"]:
             return
         ts = int(j.get("ts", 0))
-        if j.get("mac") != hmac32(self.key, "b|%s|%d" % (pid, ts)):
+        mac = j.get("mac")
+        if mac != hmac32(self.key, "b|%s|%d" % (pid, ts)):
+            # 對方還在用我以前的密碼：比較誰的比較新，舊的那邊改用新的
+            old = next((k for k in self.settings.get("oldKeys", []) if mac == hmac32(k, "b|%s|%d" % (pid, ts))), None)
+            if old:
+                self._merge_groups(pid, j.get("name", "手機"), ip, old, int(j.get("ks") or 0), j.get("port"))
             return
         was_online = self._see_peer(pid, j.get("name", "手機"), ip, j.get("port"))
         if not was_online and int(j.get("r", 0)) == 0:
             self._send_beacon([ip], reply=True)
+
+    def _merge_groups(self, pid, name, ip, their_key, their_since, port=None):
+        if not hasattr(self, "_last_rekey"):
+            self._last_rekey = {}
+        t = now_ms()
+        if t - self._last_rekey.get(pid, 0) < 30000:
+            return
+        self._last_rekey[pid] = t
+        if their_since > self.settings.get("keySince", 0):
+            self.adopt_key(their_key, their_since)      # 對方那組比較新：我改用對方的
+            self.beacon_now.set()
+            return
+
+        def go():
+            try:
+                ts = now_ms()
+                req = {"op": "rekey", "id": self.dev_id, "ts": ts, "p": "", "off": 0, "name": self.name,
+                       "newkey": self.key, "ks": self.settings.get("keySince", 0),
+                       "mac": sign(their_key, "rekey", self.dev_id, ts, "", 0)}
+                if TCP_PORT != PEER_TCP_PORT:
+                    req["port"] = TCP_PORT
+                with Conn(ip, req, port=int(port) if port else PEER_TCP_PORT, connect_s=3, read_s=8):
+                    pass
+                self.beacon_now.set()
+            except Exception as e:
+                print("rekey", name, e)
+        threading.Thread(target=go, daemon=True).start()
 
     def _beacon_loop(self):
         while self.running:
@@ -811,7 +861,7 @@ class Engine:
     def _send_beacon(self, targets, reply):
         ts = now_ms()
         msg = {"t": "b", "id": self.dev_id, "ts": ts, "name": self.name, "r": 1 if reply else 0,
-               "mac": hmac32(self.key, "b|%s|%d" % (self.dev_id, ts))}
+               "ks": self.settings.get("keySince", 0), "mac": hmac32(self.key, "b|%s|%d" % (self.dev_id, ts))}
         if TCP_PORT != PEER_TCP_PORT:
             msg["port"] = TCP_PORT
         data = json.dumps(msg, ensure_ascii=False).encode("utf-8")

@@ -20,9 +20,23 @@ class Store(private val ctx: Context) {
             sp.edit().putString("id", it).apply()
         }
 
+    /** 配對密碼。換新密碼時，舊的會記在 oldKeys，用來把還在用舊密碼的成員拉回同一組 */
     var groupKey: String
         get() = sp.getString("key", null) ?: newKey().also { sp.edit().putString("key", it).apply() }
-        set(v) = sp.edit().putString("key", v).apply()
+        set(v) = adoptKey(v, System.currentTimeMillis())
+
+    /** 目前這組密碼是什麼時候開始用的（兩組要合併時，比較新的那組勝出） */
+    val keySince: Long get() = sp.getLong("keySince", 0)
+
+    val oldKeys: List<String>
+        get() = (sp.getString("oldKeys", "") ?: "").split(',').filter { it.length >= 16 }
+
+    fun adoptKey(newKey: String, since: Long) {
+        val cur = sp.getString("key", null)
+        if (newKey == cur) return
+        val olds = (listOfNotNull(cur) + oldKeys).filter { it != newKey }.distinct().take(6)
+        sp.edit().putString("key", newKey).putLong("keySince", since).putString("oldKeys", olds.joinToString(",")).apply()
+    }
 
     var deviceName: String
         get() = sp.getString("name", null) ?: defaultName(ctx)

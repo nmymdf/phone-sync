@@ -37,7 +37,7 @@ class ScreenshotTest {
         Peer("b", "舊手機 A52", "192.168.1.9", 0),
     )
     private val base = UiState(
-        version = "0.6", folder = "內部儲存/同步區", peers = peers, phase = Phase.IDLE,
+        version = "0.8", folder = "內部儲存/同步區", peers = peers, phase = Phase.IDLE,
         lastSync = now, fileCount = 1280, deviceName = "Galaxy S23 Ultra",
     )
     private val trash = listOf(
@@ -79,7 +79,7 @@ class ScreenshotTest {
     @Config(qualifiers = "w384dp-h760dp-xxhdpi")
     @Test
     fun setup() = shot("7_setup") {
-        SetupScreen("0.6", SetupState(storage = true, notify = false, needNotify = true), {}, {}, {})
+        SetupScreen("0.8", SetupState(storage = true, notify = false, needNotify = true), {}, {}, {})
     }
 
     @Config(qualifiers = "w384dp-h760dp-xxhdpi")
