@@ -200,6 +200,7 @@ class Engine:
         self.wake = threading.Event()
         self.beacon_now = threading.Event()
         self.pull_queue = set()
+        self.picking = False        # 是否正在挑選（False = 全部）
         self.excluded = set()       # 這次不同步的裝置（每次打開都是全部勾選）
         self.no_relay = set()       # 對方有指定對象：從它拿到新檔後不轉告別台
         self.manual = False
@@ -298,10 +299,21 @@ class Engine:
             self.sync_now()
 
     def toggle_selected(self, pid):
-        if pid in self.excluded:
+        """全部勾選時點一台 → 只跟這台；再點別台 → 加進來；點已選的 → 拿掉（全拿掉就回到全部）"""
+        allp = set(self.peers)
+        if not self.picking:
+            self.picking = True
+            self.excluded = allp - {pid}
+        elif pid in self.excluded:
             self.excluded.discard(pid)
         else:
             self.excluded.add(pid)
+            if allp <= self.excluded:
+                self.select_all()
+
+    def select_all(self):
+        self.excluded = set()
+        self.picking = False
 
     def rename(self, n):
         n = n.strip() or socket.gethostname()
@@ -981,5 +993,5 @@ class Engine:
             "peers": [{"id": p["id"], "name": p["name"], "online": t - p["seen"] < ONLINE_MS} for p in peers],
             "lastSync": self.settings["lastSync"], "fileCount": len(self.index),
             "trash": sorted(self.trash, key=lambda x: -x["d"]), "on": self.running,
-            "excluded": set(self.excluded),
+            "excluded": set(self.excluded), "picking": self.picking,
         }

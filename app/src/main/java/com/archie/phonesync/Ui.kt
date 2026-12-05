@@ -235,6 +235,7 @@ class Actions(
     val addFiles: () -> Unit = {},
     val openFolder: () -> Unit = {},
     val toggle: (String) -> Unit = {},
+    val selectAll: () -> Unit = {},
 )
 
 @Composable
@@ -261,7 +262,11 @@ fun MainScreen(s: UiState, a: Actions) {
             FolderCard(s, a)
             Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 6.dp)) {
                 Text("已配對的裝置", color = C.sub, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                if (s.peers.isNotEmpty()) Text("點一下可取消", color = C.sub, fontSize = 13.sp)
+                if (s.peers.isNotEmpty() && !s.picking) Text("點選只跟它同步", color = C.sub, fontSize = 13.sp)
+                else if (s.peers.isNotEmpty()) Text(
+                    "改回全部", color = C.gold, fontSize = 14.sp,
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = a.selectAll).padding(horizontal = 6.dp),
+                )
             }
             if (s.peers.isEmpty()) {
                 Chip(Modifier.fillMaxWidth()) { BigText("還沒有配對的裝置，請按下方「加入裝置」", color = C.sub, size = 15.sp, center = true, modifier = Modifier.fillMaxWidth()) }

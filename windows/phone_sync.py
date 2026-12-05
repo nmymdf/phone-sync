@@ -21,7 +21,7 @@ import sync_core as core
 import firewall
 import threading
 
-VERSION = "0.6"
+VERSION = "0.7"
 APP_NAME = "飛鴿傳書"
 LINE = "#2F4170"
 RING = "#1A2848"
@@ -349,7 +349,7 @@ class App(ctk.CTk, _DnD):
     def main_sig(self, st):
         tr = st["transfer"]
         return (st["phase"], st["message"], tuple((p["name"], p["online"]) for p in st["peers"]),
-                st["lastSync"], st["fileCount"], len(st["trash"]), st["on"], self.fw, tuple(sorted(st.get("excluded", ()))),
+                st["lastSync"], st["fileCount"], len(st["trash"]), st["on"], self.fw, tuple(sorted(st.get("excluded", ()))), st.get("picking"),
                 (tr.dir, tr.file, tr.peer_name, tr.index, tr.count) if tr else None)
 
     def render_main(self):
@@ -390,8 +390,11 @@ class App(ctk.CTk, _DnD):
         hdr = ctk.CTkFrame(p, fg_color=NAVY)
         hdr.pack(fill="x", pady=(2, 6))
         ctk.CTkLabel(hdr, text="已配對的裝置", font=F(15), text_color=SUB).pack(side="left")
-        if st["peers"]:
-            ctk.CTkLabel(hdr, text="點一下可取消", font=F(13), text_color=SUB).pack(side="right")
+        if st["peers"] and not st.get("picking"):
+            ctk.CTkLabel(hdr, text="點選只跟它同步", font=F(13), text_color=SUB).pack(side="right")
+        elif st["peers"]:
+            ctk.CTkButton(hdr, text="改回全部", command=lambda: (self.e.select_all(), self.render_main()), width=80, height=28,
+                          font=F(14), fg_color="transparent", hover_color=DEEP, text_color=GOLD).pack(side="right")
         if not st["peers"]:
             c = self.card(p)
             self.label(c, "還沒有配對的裝置，請按下方「加入裝置」", SUB, 16, anchor="center")

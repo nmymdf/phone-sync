@@ -111,6 +111,8 @@ data class UiState(
     val trash: List<TrashItem> = emptyList(),
     /** 這次不同步的裝置 */
     val excluded: Set<String> = emptySet(),
+    /** 正在挑選這次的對象（false = 全部） */
+    val picking: Boolean = false,
 )
 
 fun List<FileEntry>.toJsonArray() = JSONArray().also { a -> forEach { a.put(it.toJson()) } }

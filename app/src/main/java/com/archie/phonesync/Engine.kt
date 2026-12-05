@@ -77,9 +77,32 @@ object Engine {
     /** 對方只想跟我同步（有點掉別台）：從它拿到新檔後不再轉告其他裝置 */
     private val noRelay: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
+    /**
+     * 點選裝置：全部勾選時點一台 → 只跟這台同步；之後再點別台 → 加進來；
+     * 點已選的 → 拿掉（全拿掉就回到全部）。
+     */
     fun toggleSelected(id: String) {
-        if (!excluded.remove(id)) excluded += id
+        val all = peers.keys.toSet()
+        when {
+            !picking -> {
+                picking = true; excluded += all - id
+            }
+            id in excluded -> excluded -= id
+            else -> {
+                excluded += id
+                if (all.all { it in excluded }) {
+                    excluded.clear(); picking = false
+                }
+            }
+        }
         refreshUi()
+    }
+
+    /** 是否正在挑選（false = 全部） */
+    @Volatile private var picking = false
+
+    fun selectAll() {
+        excluded.clear(); picking = false; refreshUi()
     }
     private val manual = AtomicBoolean(false)
 
@@ -1102,6 +1125,7 @@ object Engine {
             propagateDelete = store.propagateDelete,
             trash = trash.sortedByDescending { it.deletedAt },
             excluded = excluded.toSet(),
+            picking = picking,
         )
     }
 }

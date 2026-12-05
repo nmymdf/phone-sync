@@ -103,6 +103,7 @@ class MainActivity : ComponentActivity() {
                             setOn = Engine::setOn,
                             addFiles = { pickFiles.launch(arrayOf("*/*")) },
                             toggle = Engine::toggleSelected,
+                            selectAll = Engine::selectAll,
                             openFolder = {
                                 if (!FolderOpener.open(this, Engine.store.syncDir)) screen.value = Screen.FILES
                             },
